@@ -18,6 +18,8 @@ const Color _mobilePanel = Colors.white;
 const Color _mobileLine = Color(0xFFE7E1DB);
 const Color _mobileMuted = Color(0xFF827872);
 const Color _mobileOrange = Color(0xFFC83D08);
+// Shelf-first batch assignment: leave each product's current level as is.
+const String _keepLevel = '__keep__';
 
 class MapEditorPage extends StatefulWidget {
   final InventoryController controller;
@@ -43,6 +45,9 @@ class _MapEditorPageState extends State<MapEditorPage> {
   String? _selectedItemId;
   String _assignFilter = 'All';
   String _assignmentSearch = '';
+  // Mobile "Assign items": the product list is a collapsible sheet so the
+  // map keeps most of the screen.
+  bool _mobileItemsExpanded = false;
   bool _hideWalls = false;
   List<MapElement> _draftLayout = <MapElement>[];
   List<MapElement> _baselineLayout = <MapElement>[];
@@ -771,13 +776,7 @@ class _MapEditorPageState extends State<MapEditorPage> {
               if (_viewStyle == MapViewStyle.twoD &&
                   _mode == MapMode.selection) ...[
                 const SizedBox(height: 8),
-                SizedBox(
-                  height: (constraints.maxHeight * 0.44 + 24).clamp(
-                    315.0,
-                    415.0,
-                  ),
-                  child: _buildAssignmentPanel(),
-                ),
+                _buildMobileItemsSheet(constraints),
               ],
             ],
           ),
@@ -954,6 +953,7 @@ class _MapEditorPageState extends State<MapEditorPage> {
       _mobileWidthControlsId = null;
       _selectedItemId = null;
       _productToAssignId = null;
+      _mobileItemsExpanded = false;
     });
   }
 
@@ -1231,7 +1231,9 @@ class _MapEditorPageState extends State<MapEditorPage> {
                     ],
                   ),
                 ),
-              if (_viewStyle == MapViewStyle.twoD && _mode == MapMode.selection)
+              if (!mobile &&
+                  _viewStyle == MapViewStyle.twoD &&
+                  _mode == MapMode.selection)
                 Container(
                   width: double.infinity,
                   padding: const EdgeInsets.symmetric(
@@ -1263,6 +1265,8 @@ class _MapEditorPageState extends State<MapEditorPage> {
                   showItemPopup: false,
                   onElementSelected: _viewStyle == MapViewStyle.threeD
                       ? _selectPreviewElement
+                      : mobile && _mode == MapMode.selection
+                      ? _openShelfAssignSheet
                       : null,
                   hideWalls: _hideWalls,
                   fitEntireMap: true,
@@ -1334,6 +1338,15 @@ class _MapEditorPageState extends State<MapEditorPage> {
                 ),
             ],
           ),
+          if (mobile &&
+              _viewStyle == MapViewStyle.twoD &&
+              _mode == MapMode.selection)
+            Positioned(
+              left: 10,
+              right: 60,
+              top: 10,
+              child: _buildMobileAssignHint(),
+            ),
           if (mobile)
             Positioned(
               right: 8,
@@ -2072,7 +2085,7 @@ class _MapEditorPageState extends State<MapEditorPage> {
     _recordLayoutEdit();
   }
 
-  Widget _buildAssignmentPanel() {
+  Widget _buildAssignmentPanel({bool mobile = false}) {
     final targets = _assignmentTargets;
     final allItems = widget.controller.allItems;
     final assignedCount = _assignedCount;
@@ -2239,6 +2252,11 @@ class _MapEditorPageState extends State<MapEditorPage> {
                             borderRadius: BorderRadius.circular(13),
                             onTap: () => setState(() {
                               _selectedItemId = selected ? null : item.id;
+                              // Product-first on mobile: hide the list so the
+                              // whole map is free for the shelf tap.
+                              if (mobile && !selected && assignedTarget == null) {
+                                _mobileItemsExpanded = false;
+                              }
                             }),
                             child: Padding(
                               padding: const EdgeInsets.symmetric(
@@ -2323,6 +2341,501 @@ class _MapEditorPageState extends State<MapEditorPage> {
         ],
       ),
     );
+  }
+
+  String _fixtureLabel(MapElement element) =>
+      element.label.isEmpty ? _elementLabel(element.type) : element.label;
+
+  InventoryItem? get _selectedItem {
+    final id = _selectedItemId;
+    if (id == null) return null;
+    for (final item in widget.controller.allItems) {
+      if (item.id == id) return item;
+    }
+    return null;
+  }
+
+  /// Instruction chip that floats over the mobile map instead of taking a row.
+  Widget _buildMobileAssignHint() {
+    final selected = _selectedItem;
+    final text = _hasDirtyDraft || _remoteChangePending
+        ? 'Save or reload the map before assigning products.'
+        : selected == null
+        ? 'Tap a shelf or rack to add products.'
+        : 'Tap a shelf or rack to place ${selected.name}.';
+    return IgnorePointer(
+      child: Align(
+        alignment: Alignment.topLeft,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFFF0E8),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: const Color(0xFFF6CDB8)),
+          ),
+          child: Text(
+            text,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: _mobileOrange,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Mobile product list: a one-line bar by default, expanded on demand.
+  Widget _buildMobileItemsSheet(BoxConstraints constraints) {
+    if (_mobileItemsExpanded) {
+      final height = (constraints.maxHeight * 0.5).clamp(280.0, 440.0);
+      return SizedBox(
+        height: height,
+        child: Column(
+          children: [
+            InkWell(
+              key: const ValueKey('map-assign-sheet-collapse'),
+              onTap: () => setState(() => _mobileItemsExpanded = false),
+              child: const Padding(
+                padding: EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(LucideIcons.chevronDown, size: 16, color: _mobileMuted),
+                    SizedBox(width: 4),
+                    Text(
+                      'Hide list',
+                      style: TextStyle(color: _mobileMuted, fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 4),
+            Expanded(child: _buildAssignmentPanel(mobile: true)),
+          ],
+        ),
+      );
+    }
+
+    final selected = _selectedItem;
+    final unassigned = widget.controller.allItems.length - _assignedCount;
+    return Material(
+      color: _mobilePanel,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: const BorderSide(color: _mobileLine),
+      ),
+      child: InkWell(
+        key: const ValueKey('map-assign-sheet-peek'),
+        borderRadius: BorderRadius.circular(14),
+        onTap: selected == null
+            ? () => setState(() => _mobileItemsExpanded = true)
+            : null,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 6, 8, 6),
+          child: SizedBox(
+            height: 40,
+            child: Row(
+              children: [
+                Icon(
+                  selected == null ? LucideIcons.package : LucideIcons.mapPin,
+                  size: 18,
+                  color: selected == null
+                      ? const Color(0xFF201D1A)
+                      : _mobileOrange,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    selected == null
+                        ? '$unassigned unassigned · Browse products'
+                        : 'Placing ${selected.name}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Color(0xFF201D1A),
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                if (selected != null)
+                  TextButton(
+                    onPressed: () => setState(() => _selectedItemId = null),
+                    child: const Text('Cancel'),
+                  )
+                else
+                  const Padding(
+                    padding: EdgeInsets.only(right: 6),
+                    child: Icon(
+                      LucideIcons.chevronUp,
+                      size: 18,
+                      color: _mobileMuted,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Shelf-first: tap a rack or shelf, tick several products, assign at once.
+  void _openShelfAssignSheet(MapElement element) {
+    if (_hasDirtyDraft || _remoteChangePending) {
+      AppToast.error(
+        context,
+        'Save or reload the map before assigning products.',
+      );
+      return;
+    }
+    if (_isSaving || _assignmentInFlight) return;
+    if (!_assignmentTargets.containsKey(element.id)) return;
+    final label = _fixtureLabel(element);
+    final picked = <String>{};
+    var query = '';
+    var level = _keepLevel;
+    String? error;
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: _mobilePanel,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, update) {
+          final targets = _assignmentTargets;
+          final allItems = widget.controller.allItems;
+          final here = allItems
+              .where((item) => item.locationId == element.id)
+              .length;
+          final q = query.trim().toLowerCase();
+          final candidates =
+              allItems
+                  .where(
+                    (item) =>
+                        item.locationId != element.id &&
+                        (q.isEmpty ||
+                            item.name.toLowerCase().contains(q) ||
+                            item.sku.toLowerCase().contains(q)),
+                  )
+                  .toList()
+                ..sort((a, b) {
+                  final aAssigned = targets.containsKey(a.locationId);
+                  final bAssigned = targets.containsKey(b.locationId);
+                  if (aAssigned != bAssigned) return aAssigned ? 1 : -1;
+                  return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+                });
+
+          return SafeArea(
+            child: Padding(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.viewInsetsOf(context).bottom,
+              ),
+              child: SizedBox(
+                height: MediaQuery.sizeOf(context).height * 0.72,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 8, 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Add to $label',
+                                  style: const TextStyle(
+                                    color: Color(0xFF201D1A),
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                Text(
+                                  '$here already here',
+                                  style: const TextStyle(
+                                    color: _mobileMuted,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: 'Close',
+                            onPressed: () => Navigator.pop(sheetContext),
+                            icon: const Icon(LucideIcons.x, size: 20),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: SizedBox(
+                          height: 44,
+                          child: TextField(
+                            key: const ValueKey('map-shelf-assign-search'),
+                            onChanged: (value) => update(() => query = value),
+                            style: const TextStyle(fontSize: 14),
+                            decoration: InputDecoration(
+                              hintText: 'Search items or SKU...',
+                              hintStyle: const TextStyle(color: _mobileMuted),
+                              prefixIcon: const Icon(
+                                LucideIcons.search,
+                                size: 18,
+                              ),
+                              isDense: true,
+                              contentPadding: const EdgeInsets.symmetric(
+                                vertical: 12,
+                              ),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: const BorderSide(
+                                  color: _mobileLine,
+                                ),
+                              ),
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: const BorderSide(
+                                  color: _mobileLine,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Expanded(
+                        child: candidates.isEmpty
+                            ? const Center(
+                                child: Text(
+                                  'No products match.',
+                                  style: TextStyle(
+                                    color: _mobileMuted,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              )
+                            : ListView.builder(
+                                itemCount: candidates.length,
+                                itemBuilder: (_, index) {
+                                  final item = candidates[index];
+                                  final current = targets[item.locationId];
+                                  return CheckboxListTile(
+                                    key: ValueKey(
+                                      'map-shelf-assign-${item.id}',
+                                    ),
+                                    value: picked.contains(item.id),
+                                    onChanged: (value) => update(() {
+                                      if (value == true) {
+                                        picked.add(item.id);
+                                      } else {
+                                        picked.remove(item.id);
+                                      }
+                                      error = null;
+                                    }),
+                                    dense: true,
+                                    contentPadding: EdgeInsets.zero,
+                                    controlAffinity:
+                                        ListTileControlAffinity.leading,
+                                    activeColor: _primaryBlue,
+                                    title: Text(
+                                      item.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    subtitle: Text(
+                                      current == null
+                                          ? 'Unassigned · ${item.sku}'
+                                          : 'Now on ${_fixtureLabel(current)} · moves here',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: current == null
+                                            ? const Color(0xFF745849)
+                                            : _primaryBlue,
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8, top: 8),
+                        child: Row(
+                          children: [
+                            const Text(
+                              'Level',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: AppStyledDropdown<String>(
+                                value: level,
+                                decoration: _mapInputDecoration(),
+                                items: [
+                                  const DropdownMenuItem<String>(
+                                    value: _keepLevel,
+                                    child: Text('Keep current level'),
+                                  ),
+                                  const DropdownMenuItem<String>(
+                                    value: '',
+                                    child: Text('No level'),
+                                  ),
+                                  for (
+                                    var number = 1;
+                                    number <= maxProductLevel;
+                                    number++
+                                  )
+                                    DropdownMenuItem<String>(
+                                      value: '$number',
+                                      child: Text('Level $number'),
+                                    ),
+                                ],
+                                onChanged: (value) {
+                                  if (value != null) update(() => level = value);
+                                },
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (error != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: Text(
+                            error!,
+                            style: const TextStyle(
+                              color: Color(0xFFDC2626),
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+                      const SizedBox(height: 10),
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: SizedBox(
+                          width: double.infinity,
+                          height: 46,
+                          child: FilledButton(
+                            key: const ValueKey('map-shelf-assign-submit'),
+                            onPressed: () {
+                              if (picked.isEmpty) {
+                                update(
+                                  () => error =
+                                      'Select at least one product first.',
+                                );
+                                return;
+                              }
+                              Navigator.pop(sheetContext);
+                              unawaited(
+                                _assignProductsToFixture(
+                                  picked.toList(),
+                                  element,
+                                  level,
+                                ),
+                              );
+                            },
+                            style: FilledButton.styleFrom(
+                              backgroundColor: _primaryBlue,
+                            ),
+                            child: Text(
+                              picked.isEmpty
+                                  ? 'Assign products'
+                                  : 'Assign ${picked.length} product${picked.length == 1 ? '' : 's'}',
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _assignProductsToFixture(
+    List<String> itemIds,
+    MapElement element,
+    String level,
+  ) async {
+    if (_assignmentInFlight ||
+        _isSaving ||
+        _hasDirtyDraft ||
+        _remoteChangePending) {
+      AppToast.error(
+        context,
+        'Save or reload the map before assigning products.',
+      );
+      return;
+    }
+    setState(() => _assignmentInFlight = true);
+    var placed = 0;
+    var failed = 0;
+    try {
+      for (final id in itemIds) {
+        final item = widget.controller.findAnyItemById(id);
+        if (item == null) {
+          failed++;
+          continue;
+        }
+        final previousLevel = item.shelfLevel?.trim() ?? '';
+        var levelSaved = false;
+        try {
+          if (level != _keepLevel && level != previousLevel) {
+            await widget.controller.updateItemLevel(id, level);
+            levelSaved = true;
+          }
+          await widget.controller.assignItemToLocation(id, element.id);
+          placed++;
+        } catch (_) {
+          failed++;
+          if (levelSaved) {
+            try {
+              await widget.controller.updateItemLevel(id, previousLevel);
+            } catch (_) {}
+          }
+        }
+      }
+    } finally {
+      if (mounted) setState(() => _assignmentInFlight = false);
+    }
+    if (!mounted) return;
+    final label = _fixtureLabel(element);
+    if (failed == 0) {
+      AppToast.success(
+        context,
+        '$placed product${placed == 1 ? '' : 's'} assigned to $label.',
+      );
+    } else if (placed == 0) {
+      AppToast.error(context, 'Could not assign products to $label.');
+    } else {
+      AppToast.error(
+        context,
+        '$placed assigned to $label. $failed could not be assigned.',
+      );
+    }
   }
 
   Widget _assignmentFilterChip(String label, int count) {

@@ -3634,6 +3634,14 @@ class StoreMapState extends State<StoreMap>
                           );
                         }
                       }
+                    } else if (widget.mode == MapMode.selection &&
+                        widget.onElementSelected != null) {
+                      // No product chosen yet: report the fixture so the
+                      // editor can open a shelf-first assignment sheet.
+                      if (el.type == ElementType.rack ||
+                          el.type == ElementType.shelf) {
+                        widget.onElementSelected!(interactiveEl);
+                      }
                     } else if (widget.mode == MapMode.pick) {
                       if (el.type == ElementType.door ||
                           el.type == ElementType.cashier ||

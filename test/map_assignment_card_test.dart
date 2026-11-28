@@ -77,6 +77,14 @@ void main() {
       await tester.tap(find.text('Assign items'));
       await tester.pump();
 
+      if (width < 920) {
+        // Mobile starts with the list collapsed so the map keeps the space.
+        expect(find.text('Items to place'), findsNothing);
+        expect(find.text('2 unassigned · Browse products'), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('map-assign-sheet-peek')));
+        await tester.pump();
+      }
+
       expect(find.text('Items to place'), findsOneWidget);
       expect(find.text('1 of 3 assigned'), findsOneWidget);
       expect(find.text('1 of 3 products assigned'), findsNothing);
@@ -120,6 +128,9 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('map-assign-product-bolts')));
       await tester.pump();
       if (width < 920) {
+        // Picking an unassigned product collapses the list for the shelf tap.
+        expect(find.text('Items to place'), findsNothing);
+        expect(find.text('Placing Hex Bolts M8 Box'), findsOneWidget);
         await tester.tap(find.text('3D'));
         await tester.pump();
         final headingTop = tester.getTopLeft(find.text('Store map')).dy;
@@ -129,4 +140,41 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('mobile shelf-first sheet picks several products', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(360, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MaterialApp(home: MapEditorPage(controller: _AssignmentController())),
+    );
+    await tester.pump();
+    await tester.tap(find.text('Assign items'));
+    await tester.pump();
+
+    expect(find.text('Tap a shelf or rack to add products.'), findsOneWidget);
+    await tester.tap(find.text('Shelf').first, warnIfMissed: false);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(find.text('Add to Shelf'), findsOneWidget);
+    expect(find.text('1 already here'), findsOneWidget);
+    // Products already on this shelf are not offered again.
+    expect(
+      find.byKey(const ValueKey('map-shelf-assign-wrench')),
+      findsNothing,
+    );
+
+    await tester.tap(find.byKey(const ValueKey('map-shelf-assign-submit')));
+    await tester.pump();
+    expect(find.text('Select at least one product first.'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('map-shelf-assign-mortar')));
+    await tester.tap(find.byKey(const ValueKey('map-shelf-assign-bolts')));
+    await tester.pump();
+    expect(find.text('Assign 2 products'), findsOneWidget);
+    expect(find.text('Select at least one product first.'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }
