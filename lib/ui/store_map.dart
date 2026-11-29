@@ -123,7 +123,7 @@ class StoreMap extends StatefulWidget {
     this.compactZoomControls = false,
     this.miniZoomControls = false,
     this.showZoomControls = true,
-    this.zoomAccentColor = const Color(0xFF2563EB),
+    this.zoomAccentColor = const Color(0xFFC83D08),
     this.layout,
     this.itemAssignmentEnabled = true,
     this.onSelectionAssigned,
@@ -160,6 +160,8 @@ class StoreMapState extends State<StoreMap>
   final TransformationController _transformationController =
       TransformationController();
   bool _isInitialScaleSet = false;
+  bool _hasFittedPopulatedLayout = false;
+  String? _fittedLocationId;
   bool _hasAppliedInitialTransform = false;
   MapElement? _selectedPopupElement;
 
@@ -185,12 +187,20 @@ class StoreMapState extends State<StoreMap>
   Size _currentViewportSize = Size.zero;
   ({double minX, double minY, double width, double height})? _dragCanvasBounds;
   bool _viewportRecenterQueued = false;
+  Size? _viewportBeforeResize;
+  bool _pendingBoundsRecenter = false;
+  bool _cameraSwitchPending = false;
+  int _cameraSwitchRevision = 0;
+  final Map<String, ({Matrix4 transform, Size viewport})> _cameraStates = {};
   StreamSubscription<List<MapElement>>? _mapLayoutSubscription;
   StreamSubscription<List<InventoryItem>>? _inventorySubscription;
   bool _mapLayoutLoadFailed = false;
 
   List<MapElement> get _layout =>
       widget.layout ?? widget.controller.storeLayout;
+
+  String _cameraKey(MapViewStyle viewStyle, MapMode mode) =>
+      '${viewStyle.name}:${mode.name}';
 
   MapElement? get _itemLocationElement {
     if (!widget.centerOnSelectedItem || widget.selectedItemId == null) {
@@ -318,6 +328,9 @@ class StoreMapState extends State<StoreMap>
       ..translate(dx, dy)
       ..scale(scale);
     _hasAppliedInitialTransform = true;
+    if (widget.fitEntireMap && !preserveScale && _layout.isNotEmpty) {
+      _hasFittedPopulatedLayout = true;
+    }
   }
   // -----------------------------------------------
 
@@ -379,21 +392,50 @@ class StoreMapState extends State<StoreMap>
     if (!identical(oldWidget.layout, widget.layout)) {
       _resolveCurrentPopupSelection();
     }
-    if (oldWidget.selectedItemId != widget.selectedItemId ||
-        oldWidget.centerOnSelectedItem != widget.centerOnSelectedItem) {
+    final cameraChanged =
+        oldWidget.mode != widget.mode ||
+        oldWidget.viewStyle != widget.viewStyle ||
+        oldWidget.fitEntireMap != widget.fitEntireMap;
+    if (cameraChanged) {
+      if (_hasAppliedInitialTransform && _currentViewportSize != Size.zero) {
+        _cameraStates[_cameraKey(oldWidget.viewStyle, oldWidget.mode)] = (
+          transform: _transformationController.value.clone(),
+          viewport: _currentViewportSize,
+        );
+      }
+      _cameraSwitchPending = true;
+      _viewportBeforeResize = null;
+      _pendingBoundsRecenter = false;
+      final revision = ++_cameraSwitchRevision;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
+        if (!mounted || revision != _cameraSwitchRevision) return;
+        _cameraSwitchPending = false;
+        final saved = _cameraStates[_cameraKey(widget.viewStyle, widget.mode)];
+        if (saved == null) {
+          _recenterMap();
+        } else {
+          final offset = Offset(
+            (_currentViewportSize.width - saved.viewport.width) / 2,
+            (_currentViewportSize.height - saved.viewport.height) / 2,
+          );
+          _transformationController.value = Matrix4.translationValues(
+            offset.dx,
+            offset.dy,
+            0,
+          )..multiply(saved.transform.clone());
+        }
+      });
+    }
+    if ((widget.centerOnSelectedItem || oldWidget.centerOnSelectedItem) &&
+        (oldWidget.selectedItemId != widget.selectedItemId ||
+            oldWidget.centerOnSelectedItem != widget.centerOnSelectedItem)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _cameraSwitchPending) return;
         final selectedItemId = widget.selectedItemId;
         if (widget.showItemPopup && selectedItemId != null) {
           _autoOpenItemCard(selectedItemId);
         }
         _recenterMap(preserveScale: _isInitialScaleSet);
-      });
-    }
-    if (oldWidget.viewStyle != widget.viewStyle ||
-        oldWidget.fitEntireMap != widget.fitEntireMap) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _recenterMap();
       });
     }
     // Each mode starts with a clean selection. In particular, an object
@@ -526,6 +568,50 @@ class StoreMapState extends State<StoreMap>
         Offset(size.width / 2, size.height / 2);
   }
 
+  ({Offset position, double rotation})? _doorPlacement(
+    Offset rawPosition,
+    Size size,
+  ) {
+    final center = rawPosition + Offset(size.width / 2, size.height / 2);
+    ({Offset position, double rotation})? nearest;
+    var nearestDistance = double.infinity;
+    const snapDistance = 40.0;
+
+    for (final wall in _layout.where((item) => item.type == ElementType.wall)) {
+      final horizontal = wall.size.width >= wall.size.height;
+      final length = horizontal ? wall.size.width : wall.size.height;
+      if (length < size.width) continue;
+
+      final start = horizontal ? wall.position.dx : wall.position.dy;
+      final end = start + length;
+      final along = horizontal ? center.dx : center.dy;
+      final cross = horizontal ? center.dy : center.dx;
+      final wallCross = horizontal
+          ? wall.position.dy + wall.size.height / 2
+          : wall.position.dx + wall.size.width / 2;
+      final snappedAlong = along.clamp(
+        start + size.width / 2,
+        end - size.width / 2,
+      ).toDouble();
+      final snappedCenter = horizontal
+          ? Offset(snappedAlong, wallCross)
+          : Offset(wallCross, snappedAlong);
+      final distance = (center - snappedCenter).distance;
+      if ((cross - wallCross).abs() > snapDistance ||
+          distance > snapDistance ||
+          distance >= nearestDistance) {
+        continue;
+      }
+
+      nearestDistance = distance;
+      nearest = (
+        position: snappedCenter - Offset(size.width / 2, size.height / 2),
+        rotation: horizontal ? 0.0 : math.pi / 2,
+      );
+    }
+    return nearest;
+  }
+
   void _lockDragCanvas() {
     if (_dragCanvasBounds != null) return;
     _dragCanvasBounds = (
@@ -547,13 +633,22 @@ class StoreMapState extends State<StoreMap>
       position: position,
       label: '',
     )..size = size;
-    final snapped = _snapObjectNearWall(element, position, size, 0.0);
+    final doorPlacement = details.data == ElementType.door
+        ? _doorPlacement(position, size)
+        : null;
+    final snapped = doorPlacement?.position ??
+        (details.data == ElementType.door
+            ? position
+            : _snapObjectNearWall(element, position, size, 0.0));
+    final rotation = doorPlacement?.rotation ?? 0.0;
     setState(() {
       _hoveredElementId = null;
       _dragPreviewPos = snapped;
       _dragPreviewSize = size;
-      _dragPreviewValid = !_hasCollision(element, snapped, size, 0.0);
-      _dragPreviewRotation = 0.0;
+      _dragPreviewValid =
+          (details.data != ElementType.door || doorPlacement != null) &&
+          !_hasCollision(element, snapped, size, rotation);
+      _dragPreviewRotation = rotation;
       _dragPreviewType = details.data;
     });
   }
@@ -576,9 +671,25 @@ class StoreMapState extends State<StoreMap>
       position: position,
       label: details.data.name.toUpperCase(),
     )..size = size;
-    final snapped = _snapObjectNearWall(element, position, size, 0.0);
+    final doorPlacement = details.data == ElementType.door
+        ? _doorPlacement(position, size)
+        : null;
+    if (details.data == ElementType.door && doorPlacement == null) {
+      AppToast.error(context, 'Place the door on a wall.');
+      setState(() {
+        _dragCanvasBounds = null;
+        _dragPreviewPos = null;
+        _dragPreviewSize = null;
+        _dragPreviewType = null;
+      });
+      return;
+    }
+    final snapped = doorPlacement?.position ??
+        _snapObjectNearWall(element, position, size, 0.0);
+    final rotation = doorPlacement?.rotation ?? 0.0;
     element.position = snapped;
-    if (!_hasCollision(element, snapped, size, 0.0)) {
+    element.rotation = rotation;
+    if (!_hasCollision(element, snapped, size, rotation)) {
       setState(() => _layout.add(element));
       widget.onLayoutEdited?.call();
     } else {
@@ -606,12 +717,22 @@ class StoreMapState extends State<StoreMap>
       size: size,
       label: type.name.toUpperCase(),
     );
-    final snapped = _snapObjectNearWall(element, position, size, 0);
-    if (_hasCollision(element, snapped, size, 0)) {
+    final doorPlacement = type == ElementType.door
+        ? _doorPlacement(position, size)
+        : null;
+    if (type == ElementType.door && doorPlacement == null) {
+      AppToast.error(context, 'Place the door on a wall.');
+      return;
+    }
+    final snapped = doorPlacement?.position ??
+        _snapObjectNearWall(element, position, size, 0);
+    final rotation = doorPlacement?.rotation ?? 0.0;
+    if (_hasCollision(element, snapped, size, rotation)) {
       AppToast.error(context, 'Cannot place an element over another fixture.');
       return;
     }
     element.position = snapped;
+    element.rotation = rotation;
     setState(() {
       _layout.add(element);
       _activeElementId = element.id;
@@ -658,7 +779,38 @@ class StoreMapState extends State<StoreMap>
     ];
   }
 
-  bool _hasCollision(MapElement activeEl, Offset pos, Size size, double rot) {
+  bool _doorFitsWall(
+    Offset doorPosition,
+    Size doorSize,
+    double doorRotation,
+    Offset wallPosition,
+    Size wallSize,
+  ) {
+    final horizontal = wallSize.width >= wallSize.height;
+    final doorHorizontal =
+        math.cos(doorRotation).abs() > math.sin(doorRotation).abs();
+    if (horizontal != doorHorizontal) return false;
+    final center = doorPosition +
+        Offset(doorSize.width / 2, doorSize.height / 2);
+    final wallCross = horizontal
+        ? wallPosition.dy + wallSize.height / 2
+        : wallPosition.dx + wallSize.width / 2;
+    final doorCross = horizontal ? center.dy : center.dx;
+    final start = horizontal ? wallPosition.dx : wallPosition.dy;
+    final length = horizontal ? wallSize.width : wallSize.height;
+    final along = horizontal ? center.dx : center.dy;
+    return (doorCross - wallCross).abs() < 1 &&
+        along - doorSize.width / 2 >= start - 0.01 &&
+        along + doorSize.width / 2 <= start + length + 0.01;
+  }
+
+  bool _hasCollision(
+    MapElement activeEl,
+    Offset pos,
+    Size size,
+    double rot, {
+    Set<String> ignoredIds = const {},
+  }) {
     final cornersA = _getCorners(pos, size, rot);
     final axesA = [
       Offset(math.cos(rot), math.sin(rot)),
@@ -666,20 +818,30 @@ class StoreMapState extends State<StoreMap>
     ];
 
     for (var other in _layout) {
-      if (other.id == activeEl.id) continue;
+      if (other.id == activeEl.id || ignoredIds.contains(other.id)) continue;
 
-      // ==========================================
-      // NEW: ALLOW DOORS TO ATTACH/OVERLAP WALLS
-      // ==========================================
-      if ((activeEl.type == ElementType.door &&
-              other.type == ElementType.wall) ||
-          (activeEl.type == ElementType.wall &&
-              other.type == ElementType.door) ||
-          (activeEl.type == ElementType.wall &&
-              other.type == ElementType.wall)) {
-        continue; // Skip collision check for doors vs walls
+      if (activeEl.type == ElementType.wall &&
+          other.type == ElementType.wall) {
+        continue;
       }
-      // ==========================================
+      // A door may overlap its supporting wall, but must not cut through a
+      // perpendicular or unrelated wall.
+      if (activeEl.type == ElementType.door &&
+          other.type == ElementType.wall &&
+          _doorFitsWall(pos, size, rot, other.position, other.size)) {
+        continue;
+      }
+      if (activeEl.type == ElementType.wall &&
+          other.type == ElementType.door &&
+          _doorFitsWall(
+            other.position,
+            other.size,
+            other.rotation,
+            pos,
+            size,
+          )) {
+        continue;
+      }
 
       final cornersB = _getCorners(other.position, other.size, other.rotation);
       final axesB = [
@@ -716,9 +878,9 @@ class StoreMapState extends State<StoreMap>
     return false;
   }
 
-  // Keep the 40-unit grid, but let furniture sit against a wall when the
-  // nearest grid point would put its footprint inside that wall. Preview,
-  // drop, and move all use this same position so what the user sees is saved.
+  // Keep the 40-unit grid, but move a colliding fixture to the nearest clear
+  // edge. Walls move only across their thickness so dragging does not shift
+  // their endpoints. Preview, drop, and move all use the same position.
   Offset _snapObjectNearWall(
     MapElement element,
     Offset rawPosition,
@@ -726,8 +888,7 @@ class StoreMapState extends State<StoreMap>
     double rotation,
   ) {
     final snapped = _snapToGrid(rawPosition, size, element.type);
-    if (element.type == ElementType.wall ||
-        element.type == ElementType.door ||
+    if (element.type == ElementType.door ||
         !_hasCollision(element, snapped, size, rotation)) {
       return snapped;
     }
@@ -748,21 +909,32 @@ class StoreMapState extends State<StoreMap>
     final xPositions = <double>{snapped.dx};
     final yPositions = <double>{snapped.dy};
 
-    for (final wall in _layout.where((item) => item.type == ElementType.wall)) {
-      final wallBounds = bounds(wall.position, wall.size, wall.rotation);
-      if (!wallBounds.overlaps(objectBounds)) continue;
+    final isWall = element.type == ElementType.wall;
+    final horizontalWall = size.width >= size.height;
+    for (final blocker in _layout.where((item) =>
+        item.id != element.id &&
+        (isWall
+            ? item.type != ElementType.wall && item.type != ElementType.door
+            : item.type == ElementType.wall))) {
+      final blockerBounds =
+          bounds(blocker.position, blocker.size, blocker.rotation);
+      if (!blockerBounds.overlaps(objectBounds)) continue;
 
-      for (final x in <double>[
-        snapped.dx + wallBounds.left - objectBounds.right - clearance,
-        snapped.dx + wallBounds.right - objectBounds.left + clearance,
-      ]) {
-        if ((x - snapped.dx).abs() <= maxAdjustment) xPositions.add(x);
+      if (!isWall || !horizontalWall) {
+        for (final x in <double>[
+          snapped.dx + blockerBounds.left - objectBounds.right - clearance,
+          snapped.dx + blockerBounds.right - objectBounds.left + clearance,
+        ]) {
+          if ((x - snapped.dx).abs() <= maxAdjustment) xPositions.add(x);
+        }
       }
-      for (final y in <double>[
-        snapped.dy + wallBounds.top - objectBounds.bottom - clearance,
-        snapped.dy + wallBounds.bottom - objectBounds.top + clearance,
-      ]) {
-        if ((y - snapped.dy).abs() <= maxAdjustment) yPositions.add(y);
+      if (!isWall || horizontalWall) {
+        for (final y in <double>[
+          snapped.dy + blockerBounds.top - objectBounds.bottom - clearance,
+          snapped.dy + blockerBounds.bottom - objectBounds.top + clearance,
+        ]) {
+          if ((y - snapped.dy).abs() <= maxAdjustment) yPositions.add(y);
+        }
       }
     }
 
@@ -920,6 +1092,7 @@ class StoreMapState extends State<StoreMap>
               // The Draggable Icon
               Draggable<ElementType>(
                 data: type,
+                dragAnchorStrategy: pointerDragAnchorStrategy,
                 onDragStarted: () => setPaletteDragActive(true),
                 onDragEnd: (_) => setPaletteDragActive(false),
                 feedback: const SizedBox.shrink(),
@@ -1002,23 +1175,21 @@ class StoreMapState extends State<StoreMap>
     final mini = compact && widget.miniZoomControls;
     final buttonSize = mini ? 20.0 : (compact ? 26.0 : 48.0);
     final iconSize = mini ? 12.0 : (compact ? 14.0 : 24.0);
-    final iconColor = compact ? widget.zoomAccentColor : Colors.white;
+    final iconColor = widget.zoomAccentColor;
     return Positioned(
       bottom: compact ? 6 : 20,
       right: compact ? 6 : 20,
       child: Container(
         decoration: BoxDecoration(
-          color: compact ? Colors.white : const Color(0xFF1E293B),
+          color: Colors.white,
           borderRadius: BorderRadius.circular(mini ? 6 : (compact ? 8 : 16)),
           border: Border.all(
-            color: compact
-                ? widget.zoomAccentColor.withValues(alpha: 0.35)
-                : Colors.blueGrey.withOpacity(0.5),
+            color: widget.zoomAccentColor.withValues(alpha: 0.35),
             width: compact ? 1 : 1.5,
           ),
           boxShadow: [
             BoxShadow(
-              color: compact ? const Color(0x220F172A) : Colors.black45,
+              color: const Color(0x220F172A),
               blurRadius: compact ? 3 : 8,
               offset: Offset(0, compact ? 2 : 4),
             ),
@@ -1039,9 +1210,7 @@ class StoreMapState extends State<StoreMap>
             Container(
               height: 1,
               width: mini ? 16 : (compact ? 20 : 40),
-              color: compact
-                  ? widget.zoomAccentColor.withValues(alpha: 0.15)
-                  : Colors.blueGrey.withOpacity(0.5),
+              color: widget.zoomAccentColor.withValues(alpha: 0.15),
             ),
             IconButton(
               constraints: BoxConstraints.tightFor(
@@ -1055,9 +1224,7 @@ class StoreMapState extends State<StoreMap>
             Container(
               height: 1,
               width: mini ? 16 : (compact ? 20 : 40),
-              color: compact
-                  ? widget.zoomAccentColor.withValues(alpha: 0.15)
-                  : Colors.blueGrey.withOpacity(0.5),
+              color: widget.zoomAccentColor.withValues(alpha: 0.15),
             ),
             IconButton(
               constraints: BoxConstraints.tightFor(
@@ -1182,6 +1349,8 @@ class StoreMapState extends State<StoreMap>
   }
 
   bool canUpdateElement(MapElement element) =>
+      (element.type != ElementType.door ||
+          _doorPlacement(element.position, element.size) != null) &&
       !_hasCollision(element, element.position, element.size, element.rotation);
 
   void setPaletteDragActive(bool active) {
@@ -1207,6 +1376,7 @@ class StoreMapState extends State<StoreMap>
 
     // Search outward from the original, snapping to the existing 40-unit grid.
     Offset? freePosition;
+    var freeRotation = clone.rotation;
     for (int radius = 1; radius <= 16 && freePosition == null; radius++) {
       for (int dy = -radius; dy <= radius && freePosition == null; dy++) {
         for (int dx = -radius; dx <= radius; dx++) {
@@ -1216,8 +1386,15 @@ class StoreMapState extends State<StoreMap>
             clone.size,
             clone.type,
           );
-          if (!_hasCollision(clone, candidate, clone.size, clone.rotation)) {
-            freePosition = candidate;
+          final doorPlacement = clone.type == ElementType.door
+              ? _doorPlacement(candidate, clone.size)
+              : null;
+          if (clone.type == ElementType.door && doorPlacement == null) continue;
+          final nextPosition = doorPlacement?.position ?? candidate;
+          final nextRotation = doorPlacement?.rotation ?? clone.rotation;
+          if (!_hasCollision(clone, nextPosition, clone.size, nextRotation)) {
+            freePosition = nextPosition;
+            freeRotation = nextRotation;
             break;
           }
         }
@@ -1228,6 +1405,7 @@ class StoreMapState extends State<StoreMap>
       return;
     }
     clone.position = freePosition;
+    clone.rotation = freeRotation;
     setState(() {
       _layout.add(clone);
       _activeElementId = clone.id;
@@ -1269,6 +1447,10 @@ class StoreMapState extends State<StoreMap>
       return;
     }
     if (action == MapSidebarAction.rotate) {
+      if (el.type == ElementType.door) {
+        AppToast.error(context, 'Door direction follows its wall.');
+        return;
+      }
       if (el.type == ElementType.wall) {
         final center =
             el.position + Offset(el.size.width / 2, el.size.height / 2);
@@ -1395,10 +1577,82 @@ class StoreMapState extends State<StoreMap>
     return true;
   }
 
-  void _nudgeElement(MapElement el, Offset delta) {
-    final Offset newPosition = el.position + delta;
+  List<MapElement> _doorsOnWall(MapElement wall) {
+    if (wall.type != ElementType.wall) return const [];
+    return _layout.where((door) =>
+        door.type == ElementType.door &&
+        _doorFitsWall(
+          door.position,
+          door.size,
+          door.rotation,
+          wall.position,
+          wall.size,
+        )).toList();
+  }
 
-    if (_hasCollision(el, newPosition, el.size, el.rotation)) {
+  bool _canMoveWallWithDoors(
+    MapElement wall,
+    Offset position,
+    List<MapElement> doors,
+  ) {
+    final movingIds = doors.map((door) => door.id).toSet();
+    if (_hasCollision(
+      wall,
+      position,
+      wall.size,
+      wall.rotation,
+      ignoredIds: movingIds,
+    )) return false;
+    final delta = position - wall.position;
+    for (final door in doors) {
+      if (_hasCollision(
+        door,
+        door.position + delta,
+        door.size,
+        door.rotation,
+        ignoredIds: {...movingIds, wall.id},
+      )) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  void _moveWallAndDoors(
+    MapElement wall,
+    Offset position,
+    List<MapElement> doors,
+  ) {
+    final delta = position - wall.position;
+    wall.position = position;
+    for (final door in doors) {
+      door.position += delta;
+    }
+  }
+
+  void _nudgeElement(MapElement el, Offset delta) {
+    // Stop at the first fixture along the nudge, even when the selected
+    // distance is larger than the remaining gap.
+    final allowedFraction = el.type == ElementType.wall
+        ? _freeNudgeFraction(el, delta)
+        : 1.0;
+    if (allowedFraction <= 0) return;
+    final Offset newPosition = el.position + delta * allowedFraction;
+    final doorPlacement = el.type == ElementType.door
+        ? _doorPlacement(newPosition, el.size)
+        : null;
+    if (el.type == ElementType.door && doorPlacement == null) {
+      AppToast.error(context, 'Doors must stay on a wall.');
+      return;
+    }
+    final snappedPosition = doorPlacement?.position ?? newPosition;
+    final rotation = doorPlacement?.rotation ?? el.rotation;
+
+    final attachedDoors = _doorsOnWall(el);
+    final canMove = el.type == ElementType.wall
+        ? _canMoveWallWithDoors(el, snappedPosition, attachedDoors)
+        : !_hasCollision(el, snappedPosition, el.size, rotation);
+    if (!canMove) {
       AppToast.error(
         context,
         "Cannot nudge. It would overlap another element.",
@@ -1407,9 +1661,83 @@ class StoreMapState extends State<StoreMap>
     }
 
     setState(() {
-      el.position = newPosition;
+      if (el.type == ElementType.wall) {
+        _moveWallAndDoors(el, snappedPosition, attachedDoors);
+      } else {
+        el.position = snappedPosition;
+      }
+      el.rotation = rotation;
     });
     widget.onLayoutEdited?.call();
+  }
+
+  double _freeNudgeFraction(MapElement element, Offset delta) {
+    if (delta.distanceSquared == 0) return 0;
+    final corners = _getCorners(
+      element.position,
+      element.size,
+      element.rotation,
+    );
+    final axes = <Offset>[
+      Offset(math.cos(element.rotation), math.sin(element.rotation)),
+      Offset(-math.sin(element.rotation), math.cos(element.rotation)),
+    ];
+    var firstContact = 1.0;
+
+    for (final other in _layout) {
+      if (other.id == element.id || other.type == ElementType.wall ||
+          (other.type == ElementType.door &&
+              _doorFitsWall(
+                other.position,
+                other.size,
+                other.rotation,
+                element.position,
+                element.size,
+              ))) {
+        continue;
+      }
+      final otherCorners =
+          _getCorners(other.position, other.size, other.rotation);
+      final otherAxes = <Offset>[
+        Offset(math.cos(other.rotation), math.sin(other.rotation)),
+        Offset(-math.sin(other.rotation), math.cos(other.rotation)),
+      ];
+      var entry = double.negativeInfinity;
+      var exit = double.infinity;
+
+      for (final axis in [...axes, ...otherAxes]) {
+        final projections = corners
+            .map((point) => point.dx * axis.dx + point.dy * axis.dy);
+        final otherProjections = otherCorners
+            .map((point) => point.dx * axis.dx + point.dy * axis.dy);
+        final minA = projections.reduce(math.min);
+        final maxA = projections.reduce(math.max);
+        final minB = otherProjections.reduce(math.min);
+        final maxB = otherProjections.reduce(math.max);
+        final speed = delta.dx * axis.dx + delta.dy * axis.dy;
+
+        if (speed.abs() < 1e-9) {
+          if (maxA <= minB || maxB <= minA) {
+            entry = double.infinity;
+            break;
+          }
+          continue;
+        }
+        final a = (minB - maxA) / speed;
+        final b = (maxB - minA) / speed;
+        entry = math.max(entry, math.min(a, b));
+        exit = math.min(exit, math.max(a, b));
+        if (entry >= exit) break;
+      }
+
+      if (entry < exit && exit > 0 && entry < firstContact) {
+        firstContact = math.max(0.0, entry);
+      }
+    }
+
+    if (firstContact == 1.0) return 1.0;
+    // Leave a tiny numerical gap so the collision check agrees with contact.
+    return math.max(0.0, firstContact - 0.001 / delta.distance);
   }
 
   // ==========================================
@@ -1490,7 +1818,12 @@ class StoreMapState extends State<StoreMap>
     final center =
         door.position + Offset(door.size.width / 2, door.size.height / 2);
     final nextPosition = center - Offset(nextSize.width / 2, depth / 2);
-    if (_hasCollision(door, nextPosition, nextSize, door.rotation)) {
+    final placement = _doorPlacement(nextPosition, nextSize);
+    if (placement == null) {
+      AppToast.error(context, 'This door size does not fit on the wall.');
+      return;
+    }
+    if (_hasCollision(door, placement.position, nextSize, placement.rotation)) {
       AppToast.error(
         context,
         'Cannot change door type. It would overlap another object.',
@@ -1498,8 +1831,9 @@ class StoreMapState extends State<StoreMap>
       return;
     }
     setState(() {
-      door.position = nextPosition;
+      door.position = placement.position;
       door.size = nextSize;
+      door.rotation = placement.rotation;
     });
     widget.onLayoutEdited?.call();
   }
@@ -1556,6 +1890,10 @@ class StoreMapState extends State<StoreMap>
           label: "Rotate",
           color: Colors.blue,
           onTap: () {
+            if (activeEl.type == ElementType.door) {
+              AppToast.error(context, 'Door direction follows its wall.');
+              return;
+            }
             setState(() {
               if (activeEl.type == ElementType.wall) {
                 // FIX: Walls must swap physical dimensions to preserve intersection math!
@@ -1667,6 +2005,8 @@ class StoreMapState extends State<StoreMap>
   Widget _buildWidthAdjustmentMenu(MapElement activeEl) {
     final canShrink = canResizeMapElementWidth(activeEl, grow: false);
     final canGrow = canResizeMapElementWidth(activeEl, grow: true);
+    final verticalWall = activeEl.type == ElementType.wall &&
+        activeEl.size.height > activeEl.size.width;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -1685,7 +2025,7 @@ class StoreMapState extends State<StoreMap>
         const SizedBox(width: 12),
         _buildActionMenuButton(
           icon: Icons.remove,
-          label: "Dec Left",
+          label: verticalWall ? "Dec Top" : "Dec Left",
           hoverEdge: MapResizeEdge.left,
           color: Colors.orangeAccent,
           onTap: canShrink
@@ -1696,7 +2036,7 @@ class StoreMapState extends State<StoreMap>
         const SizedBox(width: 12),
         _buildActionMenuButton(
           icon: Icons.add,
-          label: "Inc Left",
+          label: verticalWall ? "Inc Top" : "Inc Left",
           hoverEdge: MapResizeEdge.left,
           color: Colors.greenAccent,
           onTap: canGrow
@@ -1708,7 +2048,7 @@ class StoreMapState extends State<StoreMap>
         const SizedBox(width: 12),
         _buildActionMenuButton(
           icon: Icons.remove,
-          label: "Dec Right",
+          label: verticalWall ? "Dec Bottom" : "Dec Right",
           hoverEdge: MapResizeEdge.right,
           color: Colors.orangeAccent,
           onTap: canShrink
@@ -1719,7 +2059,7 @@ class StoreMapState extends State<StoreMap>
         const SizedBox(width: 12),
         _buildActionMenuButton(
           icon: Icons.add,
-          label: "Inc Right",
+          label: verticalWall ? "Inc Bottom" : "Inc Right",
           hoverEdge: MapResizeEdge.right,
           color: Colors.greenAccent,
           onTap: canGrow
@@ -2143,6 +2483,11 @@ class StoreMapState extends State<StoreMap>
 
     Widget map = LayoutBuilder(
       builder: (context, constraints) {
+        final locationId = widget.controller.activeLocationId;
+        if (_fittedLocationId != locationId || _layout.isEmpty) {
+          _fittedLocationId = locationId;
+          _hasFittedPopulatedLayout = false;
+        }
         final nextViewport = Size(constraints.maxWidth, constraints.maxHeight);
         final viewportChanged =
             _currentViewportSize != Size.zero &&
@@ -2152,26 +2497,51 @@ class StoreMapState extends State<StoreMap>
             _currentMapHeight != mapHeight ||
             _currentMapMinX != minX ||
             _currentMapMinY != minY;
+        final previousViewport = _currentViewportSize;
         _currentViewportSize = nextViewport;
         _currentMapWidth = mapWidth;
         _currentMapHeight = mapHeight;
         _currentMapMinX = minX;
         _currentMapMinY = minY;
 
-        // Manage/Assign use a sidebar; Preview has a wider canvas.
-        // Keep the current zoom, but recenter when the viewport changes.
-        if ((viewportChanged || (widget.fitEntireMap && mapBoundsChanged)) &&
+        // Opening the 3D details panel changes the viewport. Keep the camera's
+        // zoom and pan, shifting only by the change in viewport center.
+        if (!_cameraSwitchPending &&
+            (viewportChanged || (widget.fitEntireMap && mapBoundsChanged)) &&
             _isInitialScaleSet &&
-            !_viewportRecenterQueued &&
             nextViewport.width > 0 &&
             nextViewport.height > 0) {
-          _viewportRecenterQueued = true;
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            _viewportRecenterQueued = false;
-            if (mounted) {
-              _recenterMap(preserveScale: !widget.fitEntireMap);
-            }
-          });
+          if (viewportChanged) {
+            _viewportBeforeResize ??= previousViewport;
+          }
+          _pendingBoundsRecenter |= mapBoundsChanged;
+          if (!_viewportRecenterQueued) {
+            _viewportRecenterQueued = true;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              _viewportRecenterQueued = false;
+              final beforeResize = _viewportBeforeResize;
+              final boundsChanged = _pendingBoundsRecenter;
+              _viewportBeforeResize = null;
+              _pendingBoundsRecenter = false;
+              if (!mounted || _cameraSwitchPending) return;
+              if (boundsChanged) {
+                _recenterMap(
+                  preserveScale:
+                      !widget.fitEntireMap || _hasFittedPopulatedLayout,
+                );
+              } else if (beforeResize != null) {
+                final offset = Offset(
+                  (_currentViewportSize.width - beforeResize.width) / 2,
+                  (_currentViewportSize.height - beforeResize.height) / 2,
+                );
+                _transformationController.value = Matrix4.translationValues(
+                  offset.dx,
+                  offset.dy,
+                  0,
+                )..multiply(_transformationController.value);
+              }
+            });
+          }
         }
 
         if (!_isInitialScaleSet && constraints.maxWidth > 0) {
@@ -2251,10 +2621,14 @@ class StoreMapState extends State<StoreMap>
                             ),
                             size: Size(mapWidth, mapHeight),
                           ),
+                          ...visibleLayout.map(
+                            (el) => _buildPhysicalElement(el, minX, minY),
+                          ),
                           if (_dragPreviewPos != null &&
                               _dragPreviewSize != null &&
                               _dragPreviewType != null)
                             Positioned(
+                              key: const ValueKey('store-map-placement-preview'),
                               left: _dragPreviewPos!.dx - minX,
                               top: _dragPreviewPos!.dy - minY,
                               width: _dragPreviewSize!.width,
@@ -2300,9 +2674,6 @@ class StoreMapState extends State<StoreMap>
                                 ),
                               ),
                             ),
-                          ...visibleLayout.map(
-                            (el) => _buildPhysicalElement(el, minX, minY),
-                          ),
                           ..._buildPickStopMarkers(minX, minY),
                           if (widget.mode == MapMode.view &&
                               widget.showItemPopup &&
@@ -2436,15 +2807,20 @@ class StoreMapState extends State<StoreMap>
         );
         continue;
       }
+      final halfWidth =
+          (fixture.size.width * math.cos(fixture.rotation).abs() +
+              fixture.size.height * math.sin(fixture.rotation).abs()) /
+          2;
+      final halfHeight =
+          (fixture.size.width * math.sin(fixture.rotation).abs() +
+              fixture.size.height * math.cos(fixture.rotation).abs()) /
+          2;
+      final center = fixture.position +
+          Offset(fixture.size.width / 2, fixture.size.height / 2);
       badges.add(
         Positioned(
-          left:
-              fixture.position.dx -
-              minX +
-              fixture.size.width -
-              11 -
-              offset * 24,
-          top: fixture.position.dy - minY - 11,
+          left: center.dx - minX + halfWidth - 11 - offset * 24,
+          top: center.dy - minY - halfHeight - 11,
           child: IgnorePointer(
             child: Semantics(
               label: 'Pick stop ${marker.number}',
@@ -2476,6 +2852,7 @@ class StoreMapState extends State<StoreMap>
   Widget _buildFlatElement(
     ElementType type,
     Size size, {
+    required double rotation,
     bool selected = false,
     bool highlighted = false,
     double highlightPulse = 1,
@@ -2573,17 +2950,20 @@ class StoreMapState extends State<StoreMap>
                 Center(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 4),
-                    child: RotatedBox(
-                      quarterTurns: size.height > size.width * 1.8 ? 3 : 0,
-                      child: Text(
-                        displayLabel,
-                        textAlign: TextAlign.center,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Color(0xFF243244),
-                          fontWeight: FontWeight.w600,
-                          fontSize: 12,
+                    child: Transform.rotate(
+                      angle: -rotation,
+                      child: RotatedBox(
+                        quarterTurns: size.height > size.width * 1.8 ? 3 : 0,
+                        child: Text(
+                          displayLabel,
+                          textAlign: TextAlign.center,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Color(0xFF243244),
+                            fontWeight: FontWeight.w600,
+                            fontSize: 12,
+                          ),
                         ),
                       ),
                     ),
@@ -2599,20 +2979,23 @@ class StoreMapState extends State<StoreMap>
           Positioned(
             top: -9,
             right: -9,
-            child: Container(
-              width: 21,
-              height: 21,
-              alignment: Alignment.center,
-              decoration: const BoxDecoration(
-                color: Color(0xFF171717),
-                shape: BoxShape.circle,
-              ),
-              child: Text(
-                '$productCount',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 10,
-                  fontWeight: FontWeight.w700,
+            child: Transform.rotate(
+              angle: -rotation,
+              child: Container(
+                width: 21,
+                height: 21,
+                alignment: Alignment.center,
+                decoration: const BoxDecoration(
+                  color: Color(0xFF171717),
+                  shape: BoxShape.circle,
+                ),
+                child: Text(
+                  '$productCount',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
             ),
@@ -2625,7 +3008,7 @@ class StoreMapState extends State<StoreMap>
   /// interaction wrapper — used for the drag/move ghost preview.
   Widget _buildElementVisual(ElementType type, Size size, double rotation) {
     if (widget.viewStyle == MapViewStyle.twoD) {
-      return _buildFlatElement(type, size);
+      return _buildFlatElement(type, size, rotation: rotation);
     }
     final double modelWidth = size.width / 40.0;
     final double modelDepth = size.height / 40.0;
@@ -2751,7 +3134,12 @@ class StoreMapState extends State<StoreMap>
     final bool isPreviewSelected =
         widget.mode == MapMode.view && _selectedPopupElement?.id == sourceId;
     final bool showObjectGlow = isActive || isPreviewSelected || isHighlighted;
+    final passiveThreeDFixture = widget.viewStyle == MapViewStyle.threeD &&
+        widget.mode != MapMode.manage &&
+        el.type != ElementType.rack &&
+        el.type != ElementType.shelf;
     final bool isHovered =
+        !passiveThreeDFixture &&
         sourceId == _hoveredElementId &&
         !_isPaletteDragActive &&
         _dragPreviewType == null &&
@@ -2767,7 +3155,6 @@ class StoreMapState extends State<StoreMap>
       (e) => e.id == sourceId,
       orElse: () => el,
     );
-
     final bool isWall = el.type == ElementType.wall;
     final bool isHorizontal = isWall ? el.size.width > 20 : false;
     final bool isVertical = isWall ? el.size.height > 20 : false;
@@ -2902,6 +3289,24 @@ class StoreMapState extends State<StoreMap>
     final double hitOuterHeight =
         el.size.height + 40 + hitTopExtra + hitBottomExtra;
 
+    Widget paint3DModel(CustomPainter painter) {
+      // Models rise well beyond their floor footprints. Give the painter a
+      // canvas that contains the whole model so repaints near the viewport
+      // edge cannot clip individual shelves or rack faces.
+      final canvasSize = Size(
+        el.size.width + modelHeight * 40 + 80,
+        el.size.height + modelHeight * 40 + 80,
+      );
+      return OverflowBox(
+        alignment: Alignment.center,
+        minWidth: canvasSize.width,
+        maxWidth: canvasSize.width,
+        minHeight: canvasSize.height,
+        maxHeight: canvasSize.height,
+        child: CustomPaint(painter: painter, size: canvasSize),
+      );
+    }
+
     Widget shelf = widget.viewStyle == MapViewStyle.twoD
         ? (isHighlighted
               ? AnimatedBuilder(
@@ -2909,6 +3314,7 @@ class StoreMapState extends State<StoreMap>
                   builder: (context, child) => _buildFlatElement(
                     el.type,
                     el.size,
+                    rotation: el.rotation,
                     highlighted: true,
                     highlightPulse: _animController.value,
                     label: el.label,
@@ -2920,6 +3326,7 @@ class StoreMapState extends State<StoreMap>
               : _buildFlatElement(
                   el.type,
                   el.size,
+                  rotation: el.rotation,
                   selected: showObjectGlow || isHovered,
                   label: el.label,
                   productCount: widget.controller.allItems
@@ -2933,7 +3340,10 @@ class StoreMapState extends State<StoreMap>
               color: modelPainter == null
                   ? baseColor.withOpacity(0.3)
                   : Colors.transparent,
-              border: !useFootprintOutline && isActive
+              border:
+                  !useFootprintOutline &&
+                      isActive &&
+                      el.type != ElementType.cashier
                   ? Border.all(color: Colors.blue.shade600, width: 3)
                   : null,
             ),
@@ -2956,22 +3366,6 @@ class StoreMapState extends State<StoreMap>
                         child: Stack(
                           clipBehavior: Clip.none,
                           children: [
-                            if (showObjectGlow && !isHighlighted)
-                              // The glow is made from the SAME 3D painter, so it
-                              // follows the rendered object instead of its floor tile.
-                              ColorFiltered(
-                                colorFilter: const ColorFilter.mode(
-                                  Color(0xBBFF9800),
-                                  BlendMode.srcIn,
-                                ),
-                                child: Transform.scale(
-                                  scale: 1.045,
-                                  child: CustomPaint(
-                                    painter: modelPainter,
-                                    size: Size(el.size.width, el.size.height),
-                                  ),
-                                ),
-                              ),
                             if (isHovered)
                               ColorFiltered(
                                 key: ValueKey('map-hover-glow-$sourceId'),
@@ -2981,21 +3375,36 @@ class StoreMapState extends State<StoreMap>
                                 ),
                                 child: Transform.scale(
                                   scale: 1.025,
-                                  child: CustomPaint(
-                                    painter: modelPainter,
-                                    size: Size(el.size.width, el.size.height),
+                                  child: paint3DModel(modelPainter),
+                                ),
+                              ),
+                            if (showObjectGlow &&
+                                el.type == ElementType.cashier)
+                              AnimatedBuilder(
+                                key: ValueKey('map-selected-outline-$sourceId'),
+                                animation: _animController,
+                                builder: (context, child) => ColorFiltered(
+                                  colorFilter: ColorFilter.mode(
+                                    const Color(0xFFFF9800).withValues(
+                                      alpha:
+                                          0.55 + 0.35 * _animController.value,
+                                    ),
+                                    BlendMode.srcIn,
+                                  ),
+                                  child: Transform.scale(
+                                    scale: 1.035 + 0.01 * _animController.value,
+                                    child: paint3DModel(modelPainter!),
                                   ),
                                 ),
                               ),
-                            CustomPaint(
-                              painter: modelPainter,
-                              size: Size(el.size.width, el.size.height),
-                            ),
-                            if (isHighlighted)
+                            paint3DModel(modelPainter),
+                            if (showObjectGlow &&
+                                el.type != ElementType.cashier)
                               AnimatedBuilder(
+                                key: ValueKey('map-selected-outline-$sourceId'),
                                 animation: _animController,
-                                builder: (context, child) => CustomPaint(
-                                  painter: _ObjectSilhouettePainter(
+                                builder: (context, child) => paint3DModel(
+                                  _ObjectSilhouettePainter(
                                     width: modelWidth,
                                     height: modelHeight,
                                     depth: modelDepth,
@@ -3003,7 +3412,6 @@ class StoreMapState extends State<StoreMap>
                                     rotationY: true3DRotationY,
                                     pulse: _animController.value,
                                   ),
-                                  size: Size(el.size.width, el.size.height),
                                 ),
                               ),
                           ],
@@ -3055,30 +3463,42 @@ class StoreMapState extends State<StoreMap>
         isActive &&
         _resizePreviewEdge != null) {
       final previewLeft = _resizePreviewEdge == MapResizeEdge.left;
+      final verticalWall =
+          el.type == ElementType.wall && el.size.height > el.size.width;
       shelf = Stack(
         clipBehavior: Clip.none,
         children: [
           shelf,
           Positioned(
-            left: previewLeft ? 0 : null,
-            right: previewLeft ? null : 0,
-            top: 0,
-            bottom: 0,
+            left: verticalWall ? 0 : (previewLeft ? 0 : null),
+            right: verticalWall ? 0 : (previewLeft ? null : 0),
+            top: verticalWall ? (previewLeft ? 0 : null) : 0,
+            bottom: verticalWall ? (previewLeft ? null : 0) : 0,
             child: Container(
-              width: 7,
+              width: verticalWall ? null : 7,
+              height: verticalWall ? 7 : null,
               decoration: BoxDecoration(
                 color: const Color(0xFFC83D08),
-                borderRadius: BorderRadius.horizontal(
-                  left: previewLeft ? const Radius.circular(3) : Radius.zero,
-                  right: previewLeft ? Radius.zero : const Radius.circular(3),
-                ),
+                borderRadius: verticalWall
+                    ? BorderRadius.vertical(
+                        top: previewLeft ? const Radius.circular(3) : Radius.zero,
+                        bottom: previewLeft ? Radius.zero : const Radius.circular(3),
+                      )
+                    : BorderRadius.horizontal(
+                        left: previewLeft ? const Radius.circular(3) : Radius.zero,
+                        right: previewLeft ? Radius.zero : const Radius.circular(3),
+                      ),
               ),
             ),
           ),
           Positioned(
-            left: previewLeft ? -8 : null,
-            right: previewLeft ? null : -8,
-            top: -29,
+            left: verticalWall ? null : (previewLeft ? -8 : null),
+            right: verticalWall
+                ? el.size.width + 8
+                : (previewLeft ? null : -8),
+            top: verticalWall
+                ? (previewLeft ? -10 : el.size.height - 10)
+                : -29,
             child: Transform.rotate(
               angle: -el.rotation,
               child: DecoratedBox(
@@ -3092,7 +3512,9 @@ class StoreMapState extends State<StoreMap>
                     vertical: 4,
                   ),
                   child: Text(
-                    previewLeft ? 'Left edge' : 'Right edge',
+                    verticalWall
+                        ? (previewLeft ? 'Top edge' : 'Bottom edge')
+                        : (previewLeft ? 'Left edge' : 'Right edge'),
                     style: const TextStyle(
                       color: Color(0xFFC83D08),
                       fontSize: 12,
@@ -3131,7 +3553,9 @@ class StoreMapState extends State<StoreMap>
                   hitTopExtra +
                   hitBottomExtra +
                   hitPadding * 2,
-              child: MouseRegion(
+              child: IgnorePointer(
+                ignoring: passiveThreeDFixture,
+                child: MouseRegion(
                 cursor: widget.mode == MapMode.view && !widget.showItemPopup
                     ? SystemMouseCursors.basic
                     : SystemMouseCursors.click,
@@ -3146,8 +3570,17 @@ class StoreMapState extends State<StoreMap>
                 },
                 child: GestureDetector(
                   behavior: HitTestBehavior.deferToChild,
+                  onTapUp: widget.mode == MapMode.manage &&
+                          widget.viewStyle == MapViewStyle.twoD &&
+                          widget.placementType != null
+                      ? (details) => _placeElementAt(
+                          details.globalPosition,
+                          widget.placementType!,
+                        )
+                      : null,
                   onTap: () async {
                     if (widget.mode == MapMode.manage) {
+                      if (widget.placementType != null) return;
                       setState(() {
                         if (_activeElementId != interactiveEl.id) {
                           _isAdjustingWidth = false;
@@ -3195,8 +3628,19 @@ class StoreMapState extends State<StoreMap>
                         }
                         setState(() {});
                         if (assign == null) {
-                          AppToast.success(context, "Item assigned to location!");
+                          AppToast.success(
+                            context,
+                            "Item assigned to location!",
+                          );
                         }
+                      }
+                    } else if (widget.mode == MapMode.selection &&
+                        widget.onElementSelected != null) {
+                      // No product chosen yet: report the fixture so the
+                      // editor can open a shelf-first assignment sheet.
+                      if (el.type == ElementType.rack ||
+                          el.type == ElementType.shelf) {
+                        widget.onElementSelected!(interactiveEl);
                       }
                     } else if (widget.mode == MapMode.pick) {
                       if (el.type == ElementType.door ||
@@ -3256,41 +3700,96 @@ class StoreMapState extends State<StoreMap>
 
                             _rawDragPosition =
                                 _rawDragPosition! + Offset(mapDx, mapDy);
+                            if (interactiveEl.type == ElementType.door) {
+                              final placement = _doorPlacement(
+                                _rawDragPosition!,
+                                interactiveEl.size,
+                              );
+                              final previewPosition =
+                                  placement?.position ?? _rawDragPosition!;
+                              final previewRotation =
+                                  placement?.rotation ?? interactiveEl.rotation;
+                              _dragPreviewPos = previewPosition;
+                              _dragPreviewSize = interactiveEl.size;
+                              _dragPreviewValid = placement != null &&
+                                  !_hasCollision(
+                                    interactiveEl,
+                                    previewPosition,
+                                    interactiveEl.size,
+                                    previewRotation,
+                                  );
+                              _dragPreviewRotation = previewRotation;
+                              _dragPreviewType = ElementType.door;
+                              return;
+                            }
                             final Offset snappedPos = _snapObjectNearWall(
                               interactiveEl,
                               _rawDragPosition!,
                               interactiveEl.size,
                               interactiveEl.rotation,
                             );
-
-                            final bool isValid = !_hasCollision(
-                              interactiveEl,
-                              snappedPos,
-                              interactiveEl.size,
-                              interactiveEl.rotation,
-                            );
+                            final rotation = interactiveEl.rotation;
+                            final attachedDoors = _doorsOnWall(interactiveEl);
+                            final bool isValid = interactiveEl.type == ElementType.wall
+                                ? _canMoveWallWithDoors(
+                                    interactiveEl,
+                                    snappedPos,
+                                    attachedDoors,
+                                  )
+                                : !_hasCollision(
+                                    interactiveEl,
+                                    snappedPos,
+                                    interactiveEl.size,
+                                    rotation,
+                                  );
                             _dragPreviewPos = snappedPos;
                             _dragPreviewSize = interactiveEl.size;
                             _dragPreviewValid = isValid;
-                            _dragPreviewRotation = interactiveEl.rotation;
+                            _dragPreviewRotation = rotation;
                             _dragPreviewType = interactiveEl.type;
 
                             if (isValid) {
-                              interactiveEl.position = snappedPos;
+                              if (interactiveEl.type == ElementType.wall) {
+                                _moveWallAndDoors(
+                                  interactiveEl,
+                                  snappedPos,
+                                  attachedDoors,
+                                );
+                              } else {
+                                interactiveEl.position = snappedPos;
+                              }
+                              interactiveEl.rotation = rotation;
                             }
                           });
                         }
                       : null,
                   onPanEnd: widget.mode == MapMode.manage
                       ? (details) {
+                          final isDoor = interactiveEl.type == ElementType.door;
+                          final doorPlacement = isDoor && _rawDragPosition != null
+                              ? _doorPlacement(_rawDragPosition!, interactiveEl.size)
+                              : null;
+                          final canMoveDoor = doorPlacement != null &&
+                              !_hasCollision(
+                                interactiveEl,
+                                doorPlacement.position,
+                                interactiveEl.size,
+                                doorPlacement.rotation,
+                              );
                           setState(() {
+                            if (canMoveDoor) {
+                              interactiveEl.position = doorPlacement.position;
+                              interactiveEl.rotation = doorPlacement.rotation;
+                            }
                             _dragCanvasBounds = null;
                             _rawDragPosition = null;
                             _dragPreviewPos = null;
                             _dragPreviewSize = null;
                             _dragPreviewType = null;
                           });
-                          widget.onLayoutEdited?.call();
+                          if (!isDoor || canMoveDoor) {
+                            widget.onLayoutEdited?.call();
+                          }
                         }
                       : null,
                   onPanCancel: widget.mode == MapMode.manage
@@ -3333,6 +3832,7 @@ class StoreMapState extends State<StoreMap>
                     ],
                   ),
                 ),
+              ),
               ),
             ),
           ],

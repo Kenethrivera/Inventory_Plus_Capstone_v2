@@ -7,7 +7,9 @@ import '../data/inventory.dart';
 import '../logic/inventory_approval.dart';
 import '../logic/inventory_controller.dart';
 import '../services/app_logger.dart';
+import '../services/forecasting_api_service.dart';
 import '../services/staff_presence_service.dart';
+import 'forecasting_page.dart' show StoreRestockPage;
 import 'widgets/operations_overview.dart';
 
 class DashboardPage extends StatefulWidget {
@@ -24,6 +26,7 @@ class DashboardPage extends StatefulWidget {
     required this.onOpenStaff,
     required this.isActive,
     this.staffPresence,
+    this.forecastApi,
   });
 
   final InventoryController controller;
@@ -38,6 +41,9 @@ class DashboardPage extends StatefulWidget {
   final StaffPresenceService? staffPresence;
   final bool isActive;
 
+  /// Source of restock recommendations (the restocking authority).
+  final ForecastingApiService? forecastApi;
+
   @override
   State<DashboardPage> createState() => _DashboardPageState();
 }
@@ -49,25 +55,35 @@ class _DashboardPageState extends State<DashboardPage> {
   StreamSubscription<List<CustomerOrder>>? _ordersSubscription;
   StreamSubscription<List<InventoryItem>>? _inventorySubscription;
   StreamSubscription<InventoryApprovalPage>? _approvalSubscription;
+  OverviewRestockRecommendations? _restock;
+  DateTime? _restockLoadedAt;
+  bool _restockInFlight = false;
+
+  // Matches the backend's restock-priority cache window.
+  static const _restockRefreshInterval = Duration(seconds: 30);
 
   @override
   void initState() {
     super.initState();
     _bindController();
     unawaited(_refreshApprovals());
+    unawaited(_refreshRestock());
   }
 
   @override
   void didUpdateWidget(covariant DashboardPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.controller != widget.controller) {
+    final controllerChanged = oldWidget.controller != widget.controller;
+    if (controllerChanged) {
       _unbindController();
       _approvalPage = null;
+      _restock = null;
+      _restockLoadedAt = null;
       _bindController();
     }
-    if ((!oldWidget.isActive && widget.isActive) ||
-        oldWidget.controller != widget.controller) {
+    if ((!oldWidget.isActive && widget.isActive) || controllerChanged) {
       unawaited(_refreshApprovals());
+      unawaited(_refreshRestock(force: controllerChanged));
     }
   }
 
@@ -79,6 +95,7 @@ class _DashboardPageState extends State<DashboardPage> {
     });
     _inventorySubscription = widget.controller.inventorySnapshots.listen((_) {
       if (mounted) setState(() => _items = widget.controller.allItems);
+      unawaited(_refreshRestock());
     });
     _approvalSubscription = widget.controller.approvalPageSnapshots.listen((
       page,
@@ -123,6 +140,51 @@ class _DashboardPageState extends State<DashboardPage> {
     }
   }
 
+  /// Loads the restocking module's actionable recommendations. Any failure
+  /// shows "unavailable" instead of breaking the Overview.
+  Future<void> _refreshRestock({bool force = false}) async {
+    final api = widget.forecastApi;
+    if (api == null || !widget.isActive || !widget.controller.isAdmin) return;
+    if (_restockInFlight) return;
+    final loadedAt = _restockLoadedAt;
+    if (!force &&
+        loadedAt != null &&
+        DateTime.now().difference(loadedAt) < _restockRefreshInterval) {
+      return;
+    }
+    _restockInFlight = true;
+    final controller = widget.controller;
+    if (_restock == null && mounted) {
+      setState(() => _restock = const OverviewRestockRecommendations.loading());
+    }
+    OverviewRestockRecommendations result;
+    try {
+      final json = await api.loadRestockPriorities(
+        sessionToken: controller.currentSessionToken,
+        page: 1,
+        pageSize: 5,
+      );
+      final page = StoreRestockPage.fromJson(json);
+      result = OverviewRestockRecommendations.loaded(
+        totalCount: page.totalCount,
+        items: page.items,
+      );
+    } catch (error, stackTrace) {
+      AppLogger.error(
+        'Dashboard restock recommendations failed to load',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      result = const OverviewRestockRecommendations.unavailable();
+    } finally {
+      _restockInFlight = false;
+    }
+    _restockLoadedAt = DateTime.now();
+    if (mounted && identical(controller, widget.controller)) {
+      setState(() => _restock = result);
+    }
+  }
+
   @override
   void dispose() {
     _unbindController();
@@ -144,5 +206,10 @@ class _DashboardPageState extends State<DashboardPage> {
     onInventory: widget.onOpenInventory,
     onStaff: widget.onOpenStaff,
     onPayments: widget.onViewTransactions,
+    stockStatusFor: widget.controller.stockStatusFor,
+    restockRecommendations: widget.forecastApi == null
+        ? const OverviewRestockRecommendations.unavailable()
+        : _restock ?? const OverviewRestockRecommendations.loading(),
+    onForecasting: widget.onOpenForecasting,
   );
 }

@@ -79,15 +79,7 @@ extension _SettingsDashboard on _SystemSettingsPageState {
       return;
     }
     try {
-      final row = await widget.controller.supabase
-          .from('store_settings')
-          .select(
-            'auto_assign_orders, max_active_orders_per_helper, '
-            'max_approved_discount_pct, gcash_account_name, '
-            'gcash_number, gcash_alt_account_name, gcash_alt_number',
-          )
-          .eq('location_id', locationId)
-          .maybeSingle();
+      final row = await widget.controller.fetchStoreSettingsSnapshot();
       if (!mounted || widget.controller.activeLocationId != locationId) return;
       setState(() {
         _maxApprovedDiscountCtrl.text = _formatPct(
@@ -670,7 +662,7 @@ extension _SettingsDashboard on _SystemSettingsPageState {
                     ),
                   ],
                 );
-                if (mobile && _selectedSettingsSection == _SettingsSection.hours) {
+                if (_selectedSettingsSection == _SettingsSection.hours) {
                   return Row(
                     children: [
                       Expanded(child: heading),
@@ -680,9 +672,9 @@ extension _SettingsDashboard on _SystemSettingsPageState {
                           foregroundColor: _orange,
                           padding: const EdgeInsets.symmetric(horizontal: 4),
                         ),
-                        child: const Text(
+                        child: Text(
                           'Copy Mon to all',
-                          style: TextStyle(fontSize: 12),
+                          style: TextStyle(fontSize: mobile ? 12 : 13),
                         ),
                       ),
                     ],

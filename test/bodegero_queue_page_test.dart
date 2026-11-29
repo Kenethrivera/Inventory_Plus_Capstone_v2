@@ -13,7 +13,9 @@ import 'package:inventory_plus/notifications/notification_repository.dart';
 import 'package:inventory_plus/notifications/notification_service.dart';
 import 'package:inventory_plus/services/staff_presence_service.dart';
 import 'package:inventory_plus/ui/bodegero_queue_page.dart';
+import 'package:inventory_plus/ui/bodegero_history_page.dart';
 import 'package:inventory_plus/ui/order_queue_page.dart';
+import 'package:inventory_plus/ui/store_map.dart';
 import 'package:inventory_plus/ui/widgets/loading_proof_camera_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -85,6 +87,8 @@ class _QueueController extends InventoryController {
       'truck_plate': 'ABC-1234',
       'photo_base64':
           'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==',
+      'truck_photo_base64':
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==',
     };
   }
 
@@ -110,6 +114,35 @@ class _QueueController extends InventoryController {
   }) async {
     statusUpdateCalled = true;
   }
+}
+
+class _MappedQueueController extends _QueueController {
+  _MappedQueueController(super.order) {
+    storeLayout = [
+      MapElement(
+        id: 'shelf-1',
+        type: ElementType.shelf,
+        position: const Offset(80, 80),
+        size: const Size(100, 80),
+      ),
+    ];
+  }
+
+  @override
+  InventoryItem? findAnyItemById(String id) => id == 'cement-1'
+      ? InventoryItem(
+          id: id,
+          name: 'Portland cement 40kg',
+          sku: 'CEMENT-1',
+          price: 100,
+          quantity: 5,
+          maxQuantity: 100,
+          category: 'Building materials',
+          description: '',
+          imageUrl: '',
+          locationId: 'shelf-1',
+        )
+      : null;
 }
 
 class _ClaimQueueController extends _QueueController {
@@ -207,7 +240,7 @@ class _Presence extends StaffPresenceService {
   String? get workMode => _workMode;
 
   @override
-  Future<void> setWorkMode(String? mode) async {
+  Future<void> setWorkMode(String? mode, {String? orderId}) async {
     if (mode != null && _onBreak) return;
     _workMode = mode;
     notifyListeners();
@@ -268,6 +301,49 @@ void main() {
     ],
   });
 
+  for (final width in [390.0, 1280.0]) {
+    testWidgets(
+      'loading map switches between 2D and 3D at ${width.toInt()}px',
+      (tester) async {
+        await tester.binding.setSurfaceSize(Size(width, 844));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        await tester.pumpWidget(
+          MaterialApp(
+            home: BodegeroQueuePage(
+              controller: _MappedQueueController(order),
+              onLogout: () {},
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Start loading'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        expect(find.text('3D view'), findsOneWidget);
+        expect(
+          tester.widget<StoreMap>(find.byType(StoreMap)).viewStyle,
+          MapViewStyle.twoD,
+        );
+        await tester.tap(find.text('3D view'));
+        await tester.pump();
+        expect(find.text('2D plan'), findsOneWidget);
+        expect(
+          tester.widget<StoreMap>(find.byType(StoreMap)).viewStyle,
+          MapViewStyle.threeD,
+        );
+
+        await tester.tap(find.text('2D plan'));
+        await tester.pump();
+        expect(
+          tester.widget<StoreMap>(find.byType(StoreMap)).viewStyle,
+          MapViewStyle.twoD,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   test('Bodegero may use the stock request workflow', () {
     expect(_QueueController(order).canRequestInventoryApproval, isTrue);
   });
@@ -293,51 +369,60 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('On break blocks assigned loading; active loading blocks a break', (
-    tester,
-  ) async {
-    await tester.binding.setSurfaceSize(const Size(390, 844));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-    final presence = _Presence();
-    addTearDown(presence.dispose);
-    final controller = _QueueController(order);
-    await tester.pumpWidget(MaterialApp(
-      home: BodegeroQueuePage(
-        controller: controller,
-        presenceService: presence,
-        onLogout: () {},
-      ),
-    ));
-    await tester.pumpAndSettle();
+  testWidgets(
+    'On break blocks assigned loading; active loading blocks a break',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final presence = _Presence();
+      addTearDown(presence.dispose);
+      final controller = _QueueController(order);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: BodegeroQueuePage(
+            controller: controller,
+            presenceService: presence,
+            onLogout: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('Switch to On break'));
-    await tester.pumpAndSettle();
-    final assignedCard = find.ancestor(
-      of: find.text('#ORDER-12'),
-      matching: find.byType(InkWell),
-    );
-    expect(tester.widget<InkWell>(assignedCard.first).onTap, isNotNull);
-    expect(find.text('On break'), findsOneWidget);
-    expect(find.textContaining("New heavy orders won't be auto-assigned"), findsOneWidget);
-    await tester.tap(find.text('Start loading'));
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('Switch to Available before loading an order.'), findsOneWidget);
-    expect(find.text('Load onto truck'), findsNothing);
+      await tester.tap(find.byTooltip('Switch to On break'));
+      await tester.pumpAndSettle();
+      final assignedCard = find.ancestor(
+        of: find.text('#ORDER-12'),
+        matching: find.byType(InkWell),
+      );
+      expect(tester.widget<InkWell>(assignedCard.first).onTap, isNotNull);
+      expect(find.text('On break'), findsOneWidget);
+      expect(
+        find.textContaining("New heavy orders won't be auto-assigned"),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Start loading'));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(
+        find.text('Switch to Available before loading an order.'),
+        findsOneWidget,
+      );
+      expect(find.text('Load onto truck'), findsNothing);
 
-    await tester.tap(find.byTooltip('Switch to Available'));
-    await tester.pumpAndSettle();
-    expect(tester.widget<InkWell>(assignedCard.first).onTap, isNotNull);
-    await tester.tap(find.text('Start loading'));
-    await tester.pumpAndSettle();
-    expect(tester.takeException(), isNull);
-    expect(find.text('Loading'), findsWidgets);
-    expect(presence.workMode, 'Loading order');
-    await tester.tap(find.byTooltip('Switch to On break'));
-    await tester.pumpAndSettle();
-    expect(presence.isOnBreak, isFalse);
-    expect(find.textContaining('Close the active order'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
+      await tester.tap(find.byTooltip('Switch to Available'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<InkWell>(assignedCard.first).onTap, isNotNull);
+      await tester.tap(find.text('Start loading'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.text('Loading'), findsWidgets);
+      expect(presence.workMode, 'Loading order');
+      await tester.tap(find.byTooltip('Switch to On break'));
+      await tester.pumpAndSettle();
+      expect(presence.isOnBreak, isFalse);
+      expect(find.textContaining('Close the active order'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('Bodegero mobile header shows notifications and logout', (
     tester,
@@ -423,7 +508,10 @@ void main() {
     expect(find.text('Claim'), findsNothing);
     await tester.tap(find.text('#OPEN-123'));
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('Switch to Available before loading an order.'), findsOneWidget);
+    expect(
+      find.text('Switch to Available before loading an order.'),
+      findsOneWidget,
+    );
     await tester.tap(find.byTooltip('Switch to Available'));
     await tester.pumpAndSettle();
     expect(find.text('Available'), findsOneWidget);
@@ -437,18 +525,23 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(1280, 800));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final picker = _RecordingImagePicker();
-    await tester.pumpWidget(MaterialApp(
-      home: BodegeroQueuePage(
-        controller: _QueueController(order),
-        imagePicker: picker,
-        onLogout: () {},
+    await tester.pumpWidget(
+      MaterialApp(
+        home: BodegeroQueuePage(
+          controller: _QueueController(order),
+          imagePicker: picker,
+          onLogout: () {},
+        ),
       ),
-    ));
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Start loading'));
     await tester.pumpAndSettle();
 
-    final capture = find.text('Capture loaded goods');
+    expect(find.text('1. Truck identifier photo'), findsOneWidget);
+    expect(find.text('2. Loaded items and quantities photo'), findsOneWidget);
+    expect(find.text('Capture goods photo'), findsOneWidget);
+    final capture = find.text('Capture truck photo');
     await tester.ensureVisible(capture);
     await tester.tap(capture);
     await tester.pumpAndSettle();
@@ -467,39 +560,42 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Loading camera fills the mobile screen with flash and flip controls', (
-    tester,
-  ) async {
-    await tester.binding.setSurfaceSize(const Size(390, 844));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(
-      const MaterialApp(home: LoadingProofCameraPage()),
-    );
-    await tester.pump();
+  testWidgets(
+    'Loading camera fills the mobile screen with flash and flip controls',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        const MaterialApp(home: LoadingProofCameraPage()),
+      );
+      await tester.pump();
 
-    expect(find.byType(Dialog), findsNothing);
-    expect(tester.getSize(find.byType(Scaffold)), const Size(390, 844));
-    expect(find.byTooltip('Toggle flashlight'), findsOneWidget);
-    expect(find.byTooltip('Flip camera'), findsOneWidget);
-    expect(find.byTooltip('Capture photo'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
+      expect(find.byType(Dialog), findsNothing);
+      expect(tester.getSize(find.byType(Scaffold)), const Size(390, 844));
+      expect(find.byTooltip('Toggle flashlight'), findsOneWidget);
+      expect(find.byTooltip('Flip camera'), findsOneWidget);
+      expect(find.byTooltip('Capture photo'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('Take photo opens the full-screen camera from loading proof', (
     tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(MaterialApp(
-      home: BodegeroQueuePage(
-        controller: _QueueController(order),
-        onLogout: () {},
+    await tester.pumpWidget(
+      MaterialApp(
+        home: BodegeroQueuePage(
+          controller: _QueueController(order),
+          onLogout: () {},
+        ),
       ),
-    ));
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Start loading'));
     await tester.pumpAndSettle();
-    final capture = find.text('Capture loaded goods');
+    final capture = find.text('Capture truck photo');
     await tester.ensureVisible(capture);
     await tester.tap(capture);
     await tester.pumpAndSettle();
@@ -521,13 +617,15 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final presence = _Presence();
     addTearDown(presence.dispose);
-    await tester.pumpWidget(MaterialApp(
-      home: BodegeroQueuePage(
-        controller: _QueueController(order),
-        presenceService: presence,
-        onLogout: () {},
+    await tester.pumpWidget(
+      MaterialApp(
+        home: BodegeroQueuePage(
+          controller: _QueueController(order),
+          presenceService: presence,
+          onLogout: () {},
+        ),
       ),
-    ));
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Switch to On break'));
     await tester.pumpAndSettle();
@@ -540,43 +638,41 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Opening an unassigned loading order claims and opens it', (
-    tester,
-  ) async {
-    await tester.binding.setSurfaceSize(const Size(390, 844));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-    final openOrder = CustomerOrder.fromJson({
-      'id': 'open-123456',
-      'status': 'pending',
-      'created_at': '2026-11-14T08:00:00Z',
-      'items': [
-        {
-          'product_id': 'cement-1',
-          'product_name': 'Cement',
-          'quantity': 2,
-          'requires_loading': true,
-        },
-      ],
+  for (final size in [const Size(390, 844), const Size(1280, 800)]) {
+    testWidgets('Unassigned Bodegero orders are hidden at ${size.width}px', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(size);
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final openOrder = CustomerOrder.fromJson({
+        'id': 'open-123456',
+        'status': 'pending',
+        'created_at': '2026-11-14T08:00:00Z',
+        'items': [
+          {
+            'product_id': 'cement-1',
+            'product_name': 'Cement',
+            'quantity': 2,
+            'requires_loading': true,
+          },
+        ],
+      });
+      final controller = _ClaimQueueController(openOrder);
+      addTearDown(controller.updates.close);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: BodegeroQueuePage(controller: controller, onLogout: () {}),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Your loading orders'), findsOneWidget);
+      expect(find.textContaining('Open orders'), findsNothing);
+      expect(find.text('#OPEN-123'), findsNothing);
+      expect(controller.claimCount, 0);
+      expect(tester.takeException(), isNull);
     });
-    final controller = _ClaimQueueController(openOrder);
-    addTearDown(controller.updates.close);
-    await tester.pumpWidget(
-      MaterialApp(
-        home: BodegeroQueuePage(controller: controller, onLogout: () {}),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('Claim'), findsNothing);
-
-    await tester.tap(find.text('#OPEN-123'));
-    await tester.pumpAndSettle();
-
-    expect(controller.claimCount, 1);
-    expect(controller.clockCount, 1);
-    expect(controller.claimedOrder?.assignedBodegeroId, 'bodegero-1');
-    expect(find.text('Load onto truck'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
+  }
 
   testWidgets('Available Bodegero claims a pending order after login', (
     tester,
@@ -664,7 +760,9 @@ void main() {
     expect(find.text('Start loading'), findsNWidgets(2));
   });
 
-  testWidgets('A lost claim leaves the order unopened', (tester) async {
+  testWidgets('A failed automatic claim leaves the order out of the queue', (
+    tester,
+  ) async {
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final openOrder = CustomerOrder.fromJson({
@@ -681,19 +779,23 @@ void main() {
       ],
     });
     final controller = _ClaimQueueController(openOrder)..failClaim = true;
+    final presence = _Presence();
     addTearDown(controller.updates.close);
+    addTearDown(presence.dispose);
     await tester.pumpWidget(
       MaterialApp(
-        home: BodegeroQueuePage(controller: controller, onLogout: () {}),
+        home: BodegeroQueuePage(
+          controller: controller,
+          presenceService: presence,
+          onLogout: () {},
+        ),
       ),
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('#OPEN-123'));
-    await tester.pumpAndSettle();
-
     expect(controller.claimCount, 1);
     expect(controller.clockCount, 0);
+    expect(find.text('#OPEN-123'), findsNothing);
     expect(find.text('Load onto truck'), findsNothing);
     expect(tester.takeException(), isNull);
   });
@@ -722,9 +824,8 @@ void main() {
         MediaQuery.sizeOf(tester.element(find.byType(BodegeroQueuePage))).width,
         size.width,
       );
-      if (size.width < 900) {
-        expect(find.text('Open orders'), findsOneWidget);
-      } else {
+      expect(find.textContaining('Open orders'), findsNothing);
+      if (size.width >= 900) {
         expect(find.text('Queue'), findsOneWidget);
         expect(find.text('Map'), findsOneWidget);
         expect(find.text('History'), findsOneWidget);
@@ -790,6 +891,38 @@ void main() {
     });
   }
 
+  testWidgets('Bodegero history switches between both loading photos', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1600, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final controller = _QueueController(order);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: BodegeroHistoryPage(controller: controller, isActive: true),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('#LOADED-1'));
+    await tester.pumpAndSettle();
+    expect(find.text('TRUCK IDENTIFIER PHOTO'), findsOneWidget);
+    expect(
+      find.descendant(of: find.byType(Dialog), matching: find.byType(Image)),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Loaded items'));
+    await tester.pump();
+    expect(find.text('LOADED ITEMS AND QUANTITIES PHOTO'), findsOneWidget);
+    expect(
+      find.descendant(of: find.byType(Dialog), matching: find.byType(Image)),
+      findsOneWidget,
+    );
+    expect(controller.proofFetchCount, 1);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Bodegero tabs open loading history, requests, and profile', (
     tester,
   ) async {
@@ -852,7 +985,8 @@ void main() {
     );
     expect(find.text('TRUCK'), findsOneWidget);
     expect(find.text('LOADED ITEMS'), findsOneWidget);
-    expect(find.text('LOADING PHOTO'), findsOneWidget);
+    expect(find.text('TRUCK IDENTIFIER PHOTO'), findsOneWidget);
+    expect(find.text('Loaded items'), findsOneWidget);
     expect(find.byType(InteractiveViewer), findsOneWidget);
     final fetchesBeforeZoom = controller.proofFetchCount;
     await tester.tap(find.byTooltip('Zoom in'));
@@ -868,6 +1002,10 @@ void main() {
     await tester.tap(find.text('Reset'));
     await tester.pump();
     expect(viewer.transformationController!.value.getMaxScaleOnAxis(), 1);
+    await tester.tap(find.text('Loaded items'));
+    await tester.pump();
+    expect(find.text('LOADED ITEMS AND QUANTITIES PHOTO'), findsOneWidget);
+    expect(controller.proofFetchCount, fetchesBeforeZoom);
     await tester.tap(find.byTooltip('Close'));
     await tester.pumpAndSettle();
 

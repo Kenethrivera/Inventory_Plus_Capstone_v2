@@ -115,7 +115,6 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
   Timer? _orderDelayTimer;
   StreamSubscription<void>? _orderDelaySubscription;
   StaffPresenceService? _staffPresenceService;
-  bool _changingHelperBreak = false;
   int _helperMobileTab = 0;
   bool _helperChecklistVisible = false;
   String? _helperLocationName;
@@ -245,11 +244,8 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
         sessionToken: widget.controller.currentSessionToken,
         realtimeSync: widget.realtimeSync,
       );
-      if (role.toLowerCase() == 'bodegero') {
-        unawaited(_notificationController!.loadNotifications());
-      }
+      unawaited(_notificationController!.loadNotifications());
       if (role.toLowerCase() == 'admin') {
-        unawaited(_notificationController!.loadNotifications());
         _orderDelaySubscription = widget.realtimeSync.orderChanges.listen(
           (_) => unawaited(_scanOrderDelayNotifications()),
         );
@@ -1161,7 +1157,7 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
     }
 
     ReportExportController.instance.clear();
-    await _staffPresenceService?.stop(logoutReason: 'store_hours_expired');
+    await _stopPresenceForLogout('store_hours_expired');
     await widget.controller.revokeCurrentSession();
 
     await widget.realtimeSync.stop();
@@ -1208,6 +1204,7 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
       userId: userId,
       userName: userName,
       userRole: userRole,
+      sessionToken: widget.controller.currentSessionToken,
     );
     service.bindRealtimeSync(widget.realtimeSync);
     _staffPresenceService = service;
@@ -2281,7 +2278,8 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
     // Native Android/iOS only; the web/desktop layout is unaffected.
     return NotificationProvider(
       controller: notificationController,
-      child: !kIsWeb &&
+      child:
+          !kIsWeb &&
               (defaultTargetPlatform == TargetPlatform.android ||
                   defaultTargetPlatform == TargetPlatform.iOS)
           ? ColoredBox(
@@ -2456,6 +2454,7 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
               onOpenInventory: () => _selectMainIndex(inventoryIndex),
               onOpenStaff: () => _selectMainIndex(performanceIndex),
               staffPresence: _staffPresenceService,
+              forecastApi: _configuredForecastApi,
             ),
           );
 
@@ -2547,14 +2546,7 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
         }
 
         if (inventoryIndex >= 0) {
-          pages.add(
-            InventoryPage(
-              controller: widget.controller,
-              onExported: () {
-                _scanExportReminderNotifications();
-              },
-            ),
-          );
+          pages.add(InventoryPage(controller: widget.controller));
         }
 
         if (isAdmin) {
@@ -2867,25 +2859,6 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
     );
   }
 
-  Future<void> _toggleHelperBreak() async {
-    final presence = _staffPresenceService;
-    if (presence == null || !presence.isStarted || _changingHelperBreak) return;
-    setState(() => _changingHelperBreak = true);
-    try {
-      await presence.setOnBreak(!presence.isOnBreak);
-    } on StateError catch (error) {
-      if (mounted) {
-        AppToast.error(context, error.message);
-      }
-    } catch (_) {
-      if (mounted) {
-        AppToast.error(context, 'Could not update your availability.');
-      }
-    } finally {
-      if (mounted) setState(() => _changingHelperBreak = false);
-    }
-  }
-
   Future<void> _loadHelperLocationName(String locationId) async {
     try {
       final row = await widget.controller.supabase
@@ -2991,7 +2964,7 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
 
           final availability = resolveStaffAvailability(
             isOnline: presence.isStarted,
-            isOnBreak: presence.isOnBreak,
+            isOnBreak: false,
             isHelper: true,
             activeOrders: activeOrders,
             currentModule: presence.workMode,
@@ -2999,7 +2972,7 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
 
           final label = switch (availability) {
             StaffAvailability.offline => 'Offline',
-            StaffAvailability.onBreak => 'On break',
+            StaffAvailability.onBreak => 'Offline',
             StaffAvailability.preparing => 'Preparing',
             StaffAvailability.loading => 'Loading',
             StaffAvailability.available => 'Available',
@@ -3014,15 +2987,8 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
 
           return Padding(
             padding: const EdgeInsets.only(right: 2),
-            child: ActionChip(
-              tooltip: presence.isOnBreak
-                  ? 'Switch to Available'
-                  : 'Switch to On break',
-              onPressed: _changingHelperBreak || !presence.isStarted
-                  ? null
-                  : _toggleHelperBreak,
+            child: Chip(
               backgroundColor: color,
-              disabledColor: const Color(0xFF45413E),
               side: BorderSide.none,
               shape: const StadiumBorder(),
               label: Text(
@@ -3825,14 +3791,14 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
               0;
           final availability = resolveStaffAvailability(
             isOnline: presence.isStarted,
-            isOnBreak: presence.isOnBreak,
+            isOnBreak: false,
             isHelper: true,
             activeOrders: activeOrders,
             currentModule: presence.workMode,
           );
           final label = switch (availability) {
             StaffAvailability.offline => 'Offline',
-            StaffAvailability.onBreak => 'On break',
+            StaffAvailability.onBreak => 'Offline',
             StaffAvailability.preparing => 'Preparing',
             StaffAvailability.loading => 'Loading',
             StaffAvailability.available => 'Available',
@@ -3843,15 +3809,8 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
             StaffAvailability.available => const Color(0xFF168047),
             _ => const Color(0xFF45413E),
           };
-          return ActionChip(
-            tooltip: presence.isOnBreak
-                ? 'Switch to Available'
-                : 'Switch to On break',
-            onPressed: _changingHelperBreak || !presence.isStarted
-                ? null
-                : _toggleHelperBreak,
+          return Chip(
             backgroundColor: background,
-            disabledColor: const Color(0xFF45413E),
             side: BorderSide.none,
             shape: const StadiumBorder(),
             label: Text(
@@ -4478,7 +4437,7 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
     try {
       _clearStoreAccessScheduling();
       ReportExportController.instance.clear();
-      await _staffPresenceService?.stop(logoutReason: 'manual_logout');
+      await _stopPresenceForLogout('manual_logout');
       await widget.controller.revokeCurrentSession();
       await widget.realtimeSync.stop();
       await AppSessionStorage().clear();
@@ -4501,7 +4460,7 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
     try {
       _clearStoreAccessScheduling();
       ReportExportController.instance.clear();
-      await _staffPresenceService?.stop(logoutReason: 'manual_logout');
+      await _stopPresenceForLogout('manual_logout');
       await widget.controller.revokeCurrentSession();
       await widget.realtimeSync.stop();
       await AppSessionStorage().clear();
@@ -4521,6 +4480,18 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
           AppErrorMapper.message(e, fallback: AppErrorCategory.server),
         );
       }
+    }
+  }
+
+  Future<void> _stopPresenceForLogout(String reason) async {
+    try {
+      await _staffPresenceService?.stop(logoutReason: reason);
+    } catch (error, stackTrace) {
+      AppLogger.error(
+        'Presence update failed during logout',
+        error: error,
+        stackTrace: stackTrace,
+      );
     }
   }
 }

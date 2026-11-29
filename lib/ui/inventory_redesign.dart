@@ -29,9 +29,7 @@ String _qty(double value) => value == value.roundToDouble()
     : value.toStringAsFixed(2);
 
 double _stockCoverageFraction(double onHand, double sevenDaySales) =>
-    sevenDaySales <= 0
-    ? 0.0
-    : (onHand / sevenDaySales).clamp(0.0, 1.0);
+    sevenDaySales <= 0 ? 0.0 : (onHand / sevenDaySales).clamp(0.0, 1.0);
 
 String _stockCoverageLabel(double onHand, double sevenDaySales) {
   if (sevenDaySales <= 0) return 'No recent sales';
@@ -76,19 +74,15 @@ Color _statusColor(StockStatus status) {
 class InventoryRedesign extends StatefulWidget {
   final InventoryController controller;
   final Future<void> Function(InventoryItem) onUpdateItem;
-  final VoidCallback onExport;
   final void Function(List<InventoryItem>?) onQrLabels;
   final VoidCallback onNewItem;
-  final bool exportDue;
 
   const InventoryRedesign({
     super.key,
     required this.controller,
     required this.onUpdateItem,
-    required this.onExport,
     required this.onQrLabels,
     required this.onNewItem,
-    this.exportDue = false,
   });
 
   @override
@@ -102,6 +96,33 @@ class _InventoryRedesignState extends State<InventoryRedesign> {
   String _sortBy = 'nameAsc';
   int _page = 0;
   static const _perPage = 8;
+
+  Widget _qrLabelsAction({List<InventoryItem>? items, bool enabled = true}) =>
+      Tooltip(
+        message: 'Download QR labels',
+        child: SizedBox(
+          width: 40,
+          height: 40,
+          child: OutlinedButton(
+            onPressed: enabled
+                ? () {
+                    FocusManager.instance.primaryFocus?.unfocus();
+                    widget.onQrLabels(items);
+                  }
+                : null,
+            style: OutlinedButton.styleFrom(
+              foregroundColor: _ink,
+              backgroundColor: Colors.white,
+              padding: EdgeInsets.zero,
+              side: const BorderSide(color: _border),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+            child: const Icon(LucideIcons.qrCode, size: 18),
+          ),
+        ),
+      );
 
   @override
   void dispose() {
@@ -152,6 +173,8 @@ class _InventoryRedesignState extends State<InventoryRedesign> {
             return stock == StockStatus.critical;
           case 'out':
             return stock == StockStatus.out;
+          case 'dead':
+            return widget.controller.isDeadStock(item);
           default:
             return true;
         }
@@ -269,7 +292,12 @@ class _InventoryRedesignState extends State<InventoryRedesign> {
                                 ),
                               ),
                               _choicePill(
-                                "Dead stock  ${countForStatus('out')}",
+                                "Dead stock  ${countForStatus('dead')}",
+                                draftStatus == 'dead',
+                                () => updateDialog(() => draftStatus = 'dead'),
+                              ),
+                              _choicePill(
+                                "Out of stock  ${countForStatus('out')}",
                                 draftStatus == 'out',
                                 () => updateDialog(() => draftStatus = 'out'),
                               ),
@@ -472,6 +500,8 @@ class _InventoryRedesignState extends State<InventoryRedesign> {
         return status == StockStatus.critical;
       case 'out':
         return status == StockStatus.out;
+      case 'dead':
+        return widget.controller.isDeadStock(item);
       default:
         return true;
     }
@@ -521,10 +551,7 @@ class _InventoryRedesignState extends State<InventoryRedesign> {
     }.where((c) => c.toLowerCase() != 'unassigned').toList()..sort();
     final categories = <String>['All', ...categoryNames];
     final selectedCategory = categories.contains(_category) ? _category : 'All';
-    final source = <InventoryItem>[
-      ...active,
-      ...disabled,
-    ];
+    final source = <InventoryItem>[...active, ...disabled];
     final query = _search.text.trim().toLowerCase();
     List<InventoryItem> filterItems(List<InventoryItem> candidates) {
       final matches = candidates.where((item) {
@@ -620,12 +647,7 @@ class _InventoryRedesignState extends State<InventoryRedesign> {
                       runSpacing: 8,
                       alignment: WrapAlignment.end,
                       children: [
-                        OutlinedButton.icon(
-                          onPressed: () => widget.onQrLabels(null),
-                          icon: const Icon(LucideIcons.qrCode, size: 15),
-                          label: const Text('QR labels'),
-                          style: _outlineStyle,
-                        ),
+                        _qrLabelsAction(),
                         ElevatedButton.icon(
                           onPressed: widget.onNewItem,
                           icon: const Icon(LucideIcons.plus, size: 16),
@@ -697,6 +719,10 @@ class _InventoryRedesignState extends State<InventoryRedesign> {
                             LucideIcons.packageX,
                             const Color(0xFF756D67),
                             const Color(0xFFF1F5F9),
+                            onTap: () => setState(() {
+                              _stockFilter = 'out';
+                              _page = 0;
+                            }),
                           ),
                         ),
                         SizedBox(
@@ -955,7 +981,8 @@ class _InventoryRedesignState extends State<InventoryRedesign> {
     final query = _search.text.trim().toLowerCase();
     final filtered = allItems.where((item) {
       final inactive = disabledIds.contains(item.id);
-      final matchesStatus = _stockFilter == 'all' ||
+      final matchesStatus =
+          _stockFilter == 'all' ||
           (!inactive && _matchesStatusFilter(item, _stockFilter));
       return matchesStatus &&
           (selectedCategory == 'All' || item.category == selectedCategory) &&
@@ -989,6 +1016,7 @@ class _InventoryRedesignState extends State<InventoryRedesign> {
       'out': active
           .where((i) => widget.controller.stockStatusFor(i) == StockStatus.out)
           .length,
+      'dead': active.where(widget.controller.isDeadStock).length,
     };
 
     return ColoredBox(
@@ -1021,12 +1049,9 @@ class _InventoryRedesignState extends State<InventoryRedesign> {
                   ),
                 ),
                 if (widget.controller.isAdmin) ...[
-                  OutlinedButton.icon(
-                    onPressed: filtered.isEmpty
-                        ? null
-                        : () => widget.onQrLabels(filtered),
-                    icon: const Icon(LucideIcons.qrCode, size: 17),
-                    label: const Text('Print labels'),
+                  _qrLabelsAction(
+                    items: filtered,
+                    enabled: filtered.isNotEmpty,
                   ),
                   const SizedBox(width: 10),
                   FilledButton.icon(
@@ -1056,7 +1081,9 @@ class _InventoryRedesignState extends State<InventoryRedesign> {
                       counts['critical']!,
                     ),
                     const SizedBox(width: 8),
-                    _inventoryStatusTab('Dead stock', 'out', counts['out']!),
+                    _inventoryStatusTab('Dead stock', 'dead', counts['dead']!),
+                    const SizedBox(width: 8),
+                    _inventoryStatusTab('Out of stock', 'out', counts['out']!),
                   ],
                 );
                 final searchAndCategory = Row(
@@ -1125,7 +1152,7 @@ class _InventoryRedesignState extends State<InventoryRedesign> {
                     ),
                   ],
                 );
-                return limits.maxWidth < 1000
+                return limits.maxWidth < 1200
                     ? Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -1326,9 +1353,7 @@ class _InventoryRedesignState extends State<InventoryRedesign> {
   Widget _inventoryReferenceRow(InventoryItem item, bool disabled) {
     final status = widget.controller.stockStatusFor(item);
     final sevenDaySales = widget.controller.baselineFor(item);
-    final color = disabled || sevenDaySales <= 0
-        ? _warmMuted
-        : _statusColor(status);
+    final color = disabled ? _warmMuted : _statusColor(status);
     final label = disabled
         ? 'Inactive'
         : status == StockStatus.ok
@@ -1415,23 +1440,29 @@ class _InventoryRedesignState extends State<InventoryRedesign> {
                     mainAxisAlignment: MainAxisAlignment.center,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Tooltip(
-                        message: sevenDaySales <= 0
-                            ? 'No checkout sales in the last 7 days'
-                            : 'Full bar means at least 1 week of stock at the recent sales rate',
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(4),
-                          child: LinearProgressIndicator(
-                            value: fraction,
-                            minHeight: 5,
-                            backgroundColor: const Color(0xFFEEECE8),
-                            valueColor: AlwaysStoppedAnimation<Color>(color),
+                      if (sevenDaySales > 0)
+                        Tooltip(
+                          message: 'Full bar means at least 1 week of stock at the recent sales rate',
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(4),
+                            child: LinearProgressIndicator(
+                              value: fraction,
+                              minHeight: 5,
+                              backgroundColor: const Color(0xFFEEECE8),
+                              valueColor: AlwaysStoppedAnimation<Color>(color),
+                            ),
                           ),
+                        )
+                      else
+                        const Text(
+                          'Coverage unavailable',
+                          style: TextStyle(fontSize: 10, color: _warmMuted),
                         ),
-                      ),
                       const SizedBox(height: 4),
                       Text(
-                        _stockCoverageLabel(item.quantity, sevenDaySales),
+                        sevenDaySales <= 0
+                            ? 'No sales in last 7 days'
+                            : _stockCoverageLabel(item.quantity, sevenDaySales),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(fontSize: 10, color: _warmMuted),
@@ -1491,7 +1522,8 @@ class _InventoryRedesignState extends State<InventoryRedesign> {
       'ok': 'In stock',
       'low': 'Low stock',
       'critical': 'Critical',
-      'out': 'Dead stock',
+      'out': 'Out of stock',
+      'dead': 'Dead stock',
     };
     final hasActiveFilters = _stockFilter != 'all' || selectedCategory != 'All';
     final activeFilters = [
@@ -1525,6 +1557,8 @@ class _InventoryRedesignState extends State<InventoryRedesign> {
                         ),
                       ),
                       if (widget.controller.isAdmin) ...[
+                        _qrLabelsAction(),
+                        const SizedBox(width: 8),
                         SizedBox(
                           height: 40,
                           child: FilledButton.icon(
@@ -1556,46 +1590,6 @@ class _InventoryRedesignState extends State<InventoryRedesign> {
                       fontSize: 12,
                     ),
                   ),
-                  if (widget.controller.isAdmin) ...[
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: SizedBox(
-                            height: 40,
-                            child: OutlinedButton.icon(
-                              onPressed: () {
-                                FocusManager.instance.primaryFocus?.unfocus();
-                                widget.onQrLabels(null);
-                              },
-                              icon: const Icon(LucideIcons.qrCode, size: 16),
-                              label: const Text('QR labels'),
-                              style: _outlineStyle,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: SizedBox(
-                            height: 40,
-                            child: OutlinedButton.icon(
-                              onPressed: () {
-                                FocusManager.instance.primaryFocus?.unfocus();
-                                widget.onExport();
-                              },
-                              icon: Icon(
-                                LucideIcons.download,
-                                size: 16,
-                                color: widget.exportDue ? Colors.red : _ink,
-                              ),
-                              label: const Text('Export report'),
-                              style: _outlineStyle,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
                   const SizedBox(height: 16),
                   Row(
                     children: [
@@ -1631,33 +1625,33 @@ class _InventoryRedesignState extends State<InventoryRedesign> {
                         ),
                       ),
                       const SizedBox(width: 8),
-                      SizedBox(
-                        height: 46,
-                        child: OutlinedButton.icon(
-                          onPressed: () => _openMobileFilterSheet(
-                            source: source,
-                            categories: categories,
-                            selectedCategory: selectedCategory,
-                          ),
-                          icon: const Icon(Icons.tune, size: 17),
-                          label: const Text('Filter'),
-                          style: OutlinedButton.styleFrom(
-                            backgroundColor: hasActiveFilters
-                                ? const Color(0xFFFFF1E9)
-                                : Colors.white,
-                            foregroundColor: hasActiveFilters ? _accent : _ink,
-                            padding: const EdgeInsets.symmetric(horizontal: 9),
-                            side: BorderSide(
-                              color: hasActiveFilters ? _accent : _border,
+                      Tooltip(
+                        message: 'Filter inventory',
+                        child: SizedBox(
+                          width: 46,
+                          height: 46,
+                          child: OutlinedButton(
+                            onPressed: () => _openMobileFilterSheet(
+                              source: source,
+                              categories: categories,
+                              selectedCategory: selectedCategory,
                             ),
-                            textStyle: const TextStyle(
-                              fontFamily: _font,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
+                            style: OutlinedButton.styleFrom(
+                              backgroundColor: hasActiveFilters
+                                  ? const Color(0xFFFFF1E9)
+                                  : Colors.white,
+                              foregroundColor: hasActiveFilters
+                                  ? _accent
+                                  : _ink,
+                              padding: EdgeInsets.zero,
+                              side: BorderSide(
+                                color: hasActiveFilters ? _accent : _border,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
                             ),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10),
-                            ),
+                            child: const Icon(Icons.tune, size: 18),
                           ),
                         ),
                       ),
@@ -2026,7 +2020,8 @@ class _InventoryRedesignState extends State<InventoryRedesign> {
       ('ok', 'In stock'),
       ('low', 'Low stock'),
       ('critical', 'Critical'),
-      ('out', 'Dead stock'),
+      ('dead', 'Dead stock'),
+      ('out', 'Out of stock'),
     ];
 
     int matchingCount(String status, String category) => source.where((item) {
@@ -2170,19 +2165,6 @@ class _InventoryRedesignState extends State<InventoryRedesign> {
     });
   }
 
-  ButtonStyle get _outlineStyle => OutlinedButton.styleFrom(
-    foregroundColor: _ink,
-    backgroundColor: Colors.white,
-    side: const BorderSide(color: _border),
-    textStyle: const TextStyle(
-      fontFamily: _font,
-      fontSize: 11,
-      fontWeight: FontWeight.w600,
-    ),
-    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-  );
-
   Widget _filterDropdown({
     required double width,
     required IconData icon,
@@ -2235,9 +2217,10 @@ class _InventoryRedesignState extends State<InventoryRedesign> {
     String value,
     IconData icon,
     Color iconColor,
-    Color iconBackground,
-  ) {
-    return Container(
+    Color iconBackground, {
+    VoidCallback? onTap,
+  }) {
+    final card = Container(
       height: 80,
       padding: const EdgeInsets.symmetric(horizontal: 15),
       decoration: BoxDecoration(
@@ -2286,6 +2269,12 @@ class _InventoryRedesignState extends State<InventoryRedesign> {
           ),
         ],
       ),
+    );
+    if (onTap == null) return card;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: card,
     );
   }
 
@@ -2461,9 +2450,10 @@ Future<void> showInventoryItemDetails({
     ),
   ),
   transitionBuilder: (context, animation, _, child) => SlideTransition(
-    position: Tween<Offset>(begin: const Offset(1, 0), end: Offset.zero).animate(
-      CurvedAnimation(parent: animation, curve: Curves.easeOutCubic),
-    ),
+    position: Tween<Offset>(
+      begin: const Offset(1, 0),
+      end: Offset.zero,
+    ).animate(CurvedAnimation(parent: animation, curve: Curves.easeOutCubic)),
     child: child,
   ),
 );
@@ -3032,11 +3022,11 @@ class _ItemDetailsDrawerState extends State<_ItemDetailsDrawer> {
         binNumber: item.binNumber,
         imageUrl: savedImageUrl,
         requiresLoading: _requiresLoading,
+      ).copyWith(
+        locationId: _locationValue,
+        clearLocation: _locationValue == null,
       );
       await widget.onSave(updated);
-      if (_locationValue != item.locationId) {
-        await widget.controller.assignItemToLocation(item.id, _locationValue);
-      }
       if (!mounted) return;
       _imageUrlController.text = savedImageUrl;
       setState(() {
@@ -3074,6 +3064,7 @@ class _ItemDetailsDrawerState extends State<_ItemDetailsDrawer> {
       },
     );
   }
+
   Widget _buildMobileReferenceDrawer(
     InventoryItem item,
     StockStatus status,
@@ -3087,9 +3078,7 @@ class _ItemDetailsDrawerState extends State<_ItemDetailsDrawer> {
         ? 'Low'
         : _statusLabel(status);
     final sevenDaySales = widget.controller.baselineFor(item);
-    final statusColor = disabled || sevenDaySales <= 0
-        ? _warmMuted
-        : _statusColor(status);
+    final statusColor = disabled ? _warmMuted : _statusColor(status);
     final canEdit = widget.controller.isAdmin;
 
     return SafeArea(
@@ -3163,7 +3152,8 @@ class _ItemDetailsDrawerState extends State<_ItemDetailsDrawer> {
                                 const SizedBox(width: 10),
                                 Expanded(
                                   child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
                                       Row(
                                         children: [
@@ -3174,7 +3164,9 @@ class _ItemDetailsDrawerState extends State<_ItemDetailsDrawer> {
                                               [item.manufacturer, item.model]
                                                   .where(
                                                     (part) =>
-                                                        part?.trim().isNotEmpty ==
+                                                        part
+                                                            ?.trim()
+                                                            .isNotEmpty ==
                                                         true,
                                                   )
                                                   .join(' · '),
@@ -3218,34 +3210,40 @@ class _ItemDetailsDrawerState extends State<_ItemDetailsDrawer> {
                               ],
                             ),
                             const SizedBox(height: 10),
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: LinearProgressIndicator(
-                                    value: _stockCoverageFraction(
+                            if (sevenDaySales > 0)
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: LinearProgressIndicator(
+                                      value: _stockCoverageFraction(
+                                        item.quantity,
+                                        sevenDaySales,
+                                      ),
+                                      minHeight: 5,
+                                      backgroundColor: const Color(0xFFEEECE8),
+                                      valueColor: AlwaysStoppedAnimation<Color>(
+                                        statusColor,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    _stockCoverageLabel(
                                       item.quantity,
                                       sevenDaySales,
                                     ),
-                                    minHeight: 5,
-                                    backgroundColor: const Color(0xFFEEECE8),
-                                    valueColor: AlwaysStoppedAnimation<Color>(
-                                      statusColor,
+                                    style: const TextStyle(
+                                      color: _warmMuted,
+                                      fontSize: 9,
                                     ),
                                   ),
-                                ),
-                                const SizedBox(width: 8),
-                                Text(
-                                  _stockCoverageLabel(
-                                    item.quantity,
-                                    sevenDaySales,
-                                  ),
-                                  style: const TextStyle(
-                                    color: _warmMuted,
-                                    fontSize: 9,
-                                  ),
-                                ),
-                              ],
-                            ),
+                                ],
+                              )
+                            else
+                              const Text(
+                                'Coverage unavailable · no sales in 7 days',
+                                style: TextStyle(color: _warmMuted, fontSize: 9),
+                              ),
                             const SizedBox(height: 6),
                             Text(
                               '${_qty(item.quantity)} ${item.unit} on hand · '
@@ -3360,9 +3358,7 @@ class _ItemDetailsDrawerState extends State<_ItemDetailsDrawer> {
         ? 'Low'
         : _statusLabel(status);
     final sevenDaySales = widget.controller.baselineFor(item);
-    final statusColor = disabled || sevenDaySales <= 0
-        ? _warmMuted
-        : _statusColor(status);
+    final statusColor = disabled ? _warmMuted : _statusColor(status);
     final fraction = _stockCoverageFraction(item.quantity, sevenDaySales);
     final canEdit = widget.controller.isAdmin;
     return SafeArea(
@@ -3475,39 +3471,46 @@ class _ItemDetailsDrawerState extends State<_ItemDetailsDrawer> {
                               ),
                             ),
                             const SizedBox(height: 14),
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Tooltip(
-                                    message: sevenDaySales <= 0
-                                        ? 'No checkout sales in the last 7 days'
-                                        : 'Full bar means at least 1 week of stock at the recent sales rate',
-                                    child: ClipRRect(
-                                      borderRadius: BorderRadius.circular(4),
-                                      child: LinearProgressIndicator(
-                                        value: fraction,
-                                        minHeight: 7,
-                                        backgroundColor: const Color(0xFFEEECE8),
-                                        valueColor: AlwaysStoppedAnimation<Color>(
-                                          statusColor,
+                            if (sevenDaySales > 0)
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Tooltip(
+                                      message: 'Full bar means at least 1 week of stock at the recent sales rate',
+                                      child: ClipRRect(
+                                        borderRadius: BorderRadius.circular(4),
+                                        child: LinearProgressIndicator(
+                                          value: fraction,
+                                          minHeight: 7,
+                                          backgroundColor: const Color(
+                                            0xFFEEECE8,
+                                          ),
+                                          valueColor:
+                                              AlwaysStoppedAnimation<Color>(
+                                                statusColor,
+                                              ),
                                         ),
                                       ),
                                     ),
                                   ),
-                                ),
-                                const SizedBox(width: 20),
-                                Text(
-                                  _stockCoverageLabel(
-                                    item.quantity,
-                                    sevenDaySales,
+                                  const SizedBox(width: 20),
+                                  Text(
+                                    _stockCoverageLabel(
+                                      item.quantity,
+                                      sevenDaySales,
+                                    ),
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      color: _warmMuted,
+                                    ),
                                   ),
-                                  style: const TextStyle(
-                                    fontSize: 13,
-                                    color: _warmMuted,
-                                  ),
-                                ),
-                              ],
-                            ),
+                                ],
+                              )
+                            else
+                              const Text(
+                                'Coverage unavailable · no sales in 7 days',
+                                style: TextStyle(fontSize: 13, color: _warmMuted),
+                              ),
                             const SizedBox(height: 5),
                             Text(
                               '${_qty(item.quantity)} ${item.unit} on hand · '
@@ -3636,8 +3639,8 @@ class _ItemDetailsDrawerState extends State<_ItemDetailsDrawer> {
   }
 
   Widget _productImageEditor(InventoryItem item, {required bool canEdit}) {
-    final hasImage = _chosenImageBytes != null ||
-        _imageUrlController.text.trim().isNotEmpty;
+    final hasImage =
+        _chosenImageBytes != null || _imageUrlController.text.trim().isNotEmpty;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(16),
@@ -3668,10 +3671,7 @@ class _ItemDetailsDrawerState extends State<_ItemDetailsDrawer> {
                     const SizedBox(height: 4),
                     Text(
                       hasImage ? 'Image preview' : 'No image added',
-                      style: const TextStyle(
-                        color: _warmMuted,
-                        fontSize: 12,
-                      ),
+                      style: const TextStyle(color: _warmMuted, fontSize: 12),
                     ),
                   ],
                 ),
@@ -3722,7 +3722,10 @@ class _ItemDetailsDrawerState extends State<_ItemDetailsDrawer> {
       onTap: () => setState(() => _referenceTab = index),
       borderRadius: BorderRadius.circular(7),
       child: Container(
-        padding: EdgeInsets.symmetric(horizontal: mobile ? 5 : 13, vertical: 10),
+        padding: EdgeInsets.symmetric(
+          horizontal: mobile ? 5 : 13,
+          vertical: 10,
+        ),
         decoration: BoxDecoration(
           color: _referenceTab == index ? Colors.white : Colors.transparent,
           borderRadius: BorderRadius.circular(7),
@@ -3762,16 +3765,13 @@ class _ItemDetailsDrawerState extends State<_ItemDetailsDrawer> {
           decoration: _referenceInputDecoration(),
           items: categories
               .map(
-                (category) => DropdownMenuItem(
-                  value: category,
-                  child: Text(category),
-                ),
+                (category) =>
+                    DropdownMenuItem(value: category, child: Text(category)),
               )
               .toList(),
           onChanged: canEdit
-              ? (value) => setState(
-                  () => _categoryValue = value ?? item.category,
-                )
+              ? (value) =>
+                    setState(() => _categoryValue = value ?? item.category)
               : null,
         ),
       ],
@@ -3940,9 +3940,7 @@ class _ItemDetailsDrawerState extends State<_ItemDetailsDrawer> {
       children: [
         Row(
           children: [
-            Expanded(
-              child: _referenceLevelField(canEdit),
-            ),
+            Expanded(child: _referenceLevelField(canEdit)),
             const SizedBox(width: 12),
             Expanded(
               child: Column(

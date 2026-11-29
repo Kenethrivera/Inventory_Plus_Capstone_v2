@@ -56,6 +56,7 @@ class _StaffPageState extends State<StaffPage> {
   StreamSubscription<List<CustomerOrder>>? _ordersSubscription;
   StreamSubscription<void>? _performanceSubscription;
   Timer? _ordersRefreshTimer;
+  Timer? _presenceRefreshTimer;
   Map<String, int> _activeOrderCounts = const {};
   int _metricsGeneration = 0;
 
@@ -68,6 +69,7 @@ class _StaffPageState extends State<StaffPage> {
     if (widget.isActive) {
       unawaited(_loadToday());
       _startOrderRefresh();
+      _startPresenceRefresh();
     }
   }
 
@@ -77,6 +79,20 @@ class _StaffPageState extends State<StaffPage> {
     _ordersRefreshTimer = Timer.periodic(const Duration(seconds: 20), (_) {
       if (mounted && widget.isActive) {
         unawaited(widget.controller.retryOrdersSnapshot());
+      }
+    });
+  }
+
+  void _startPresenceRefresh() {
+    _presenceRefreshTimer?.cancel();
+    final presence = widget.presence;
+    if (presence == null) return;
+
+    unawaited(presence.refreshActiveStaff());
+    // The session-scoped RPC also works when RLS prevents Realtime events.
+    _presenceRefreshTimer = Timer.periodic(const Duration(seconds: 10), (_) {
+      if (mounted && widget.isActive && identical(widget.presence, presence)) {
+        unawaited(presence.refreshActiveStaff());
       }
     });
   }
@@ -159,6 +175,15 @@ class _StaffPageState extends State<StaffPage> {
       _ordersRefreshTimer?.cancel();
       _ordersRefreshTimer = null;
     }
+    if (widget.isActive &&
+        (!oldWidget.isActive ||
+            oldWidget.controller != widget.controller ||
+            oldWidget.presence != widget.presence)) {
+      _startPresenceRefresh();
+    } else if (!widget.isActive && oldWidget.isActive) {
+      _presenceRefreshTimer?.cancel();
+      _presenceRefreshTimer = null;
+    }
   }
 
   void _rebuild() {
@@ -220,6 +245,7 @@ class _StaffPageState extends State<StaffPage> {
   @override
   void dispose() {
     _ordersRefreshTimer?.cancel();
+    _presenceRefreshTimer?.cancel();
     _metricsGeneration++;
     unawaited(_staffSubscription?.cancel());
     unawaited(_ordersSubscription?.cancel());
@@ -886,7 +912,7 @@ class _StaffPageState extends State<StaffPage> {
 
     final availability = resolveStaffAvailability(
       isOnline: online,
-      isOnBreak: (helper || bodegero) && (presence?.isUserOnBreak(id) ?? false),
+      isOnBreak: false,
       isHelper: helper,
       isBodegero: bodegero,
       activeOrders: _activeOrderCounts[id] ?? 0,
@@ -895,7 +921,7 @@ class _StaffPageState extends State<StaffPage> {
 
     final label = switch (availability) {
       StaffAvailability.offline => 'Offline',
-      StaffAvailability.onBreak => 'On break',
+      StaffAvailability.onBreak => 'Offline',
       StaffAvailability.preparing => 'Preparing',
       StaffAvailability.loading => 'Loading',
       StaffAvailability.available => 'Available',
@@ -903,7 +929,7 @@ class _StaffPageState extends State<StaffPage> {
 
     final color = switch (availability) {
       StaffAvailability.offline => _muted,
-      StaffAvailability.onBreak => const Color(0xFF9A5B00),
+      StaffAvailability.onBreak => _muted,
       StaffAvailability.preparing => _orange,
       StaffAvailability.loading => _orange,
       StaffAvailability.available => _green,
@@ -1261,18 +1287,20 @@ class _StaffPageState extends State<StaffPage> {
               border: Border.all(color: _line),
               borderRadius: BorderRadius.circular(9),
             ),
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 8,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                SelectableText(
-                  password,
-                  style: const TextStyle(
-                    fontFamily: 'monospace',
-                    fontSize: 17,
-                    fontWeight: FontWeight.w700,
+                Expanded(
+                  child: SelectableText(
+                    password,
+                    style: const TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
+                const SizedBox(width: 8),
                 TextButton.icon(
                   onPressed: () async {
                     await Clipboard.setData(ClipboardData(text: password));

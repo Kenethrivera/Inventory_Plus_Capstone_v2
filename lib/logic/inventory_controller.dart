@@ -298,6 +298,12 @@ class InventoryController {
   bool _rollingSalesRefreshQueued = false;
   Timer? _rollingSalesExpiryTimer;
 
+  /// Dead stock = an active item that still has stock but has not sold in
+  /// this window (same 60-day rule as Analytics > Dead stock watch).
+  static const Duration deadStockWindow = Duration(days: 60);
+  Set<String> _soldWithinDeadStockWindow = {};
+  bool _deadStockLoaded = false;
+
   String gcashQrUrl = '';
   String gcashAccountName = '';
   String gcashNumber = '';
@@ -466,12 +472,19 @@ class InventoryController {
     bool alternate = false,
   }) async {
     final column = alternate ? 'gcash_alt_qr_url' : 'gcash_qr_url';
-    final response = await supabase
-        .from('store_settings')
-        .select(column)
-        .eq('location_id', locationId)
-        .maybeSingle();
+    final response = await fetchStoreSettingsSnapshot();
+    if (activeLocationId != locationId) {
+      throw StateError('The active location changed during the QR upload.');
+    }
     return response?[column]?.toString() ?? '';
+  }
+
+  Future<Map<String, dynamic>?> fetchStoreSettingsSnapshot() async {
+    final response = await supabase.rpc(
+      'store_settings_snapshot_v1',
+      params: <String, dynamic>{'p_session_token': _requireSessionToken()},
+    );
+    return response == null ? null : Map<String, dynamic>.from(response as Map);
   }
 
   Future<String?> _tryFetchPersistedGcashQrUrl(
@@ -706,18 +719,74 @@ class InventoryController {
         if (cancelledOrders.length < _rollingSalesPageSize) break;
         offset += _rollingSalesPageSize;
       }
+      final soldWithinDeadStockWindow = await _loadSoldWithinDeadStockWindow(
+        locId,
+        now,
+      );
       if (activeLocationId != locId) {
         _rollingSalesRefreshQueued = true;
         return;
       }
       _rollingSalesByProduct = sales;
       _cancelledCheckoutOperationIds = cancelledCheckoutOperationIds;
+      if (soldWithinDeadStockWindow != null) {
+        _soldWithinDeadStockWindow = soldWithinDeadStockWindow;
+        _deadStockLoaded = true;
+      }
       _scheduleRollingSalesExpiry();
       _publishInventorySnapshot();
     } catch (e) {
       AppLogger.error('Error loading rolling sales', error: e);
     }
   }
+
+  /// Product ids with at least one checkout in the last [deadStockWindow].
+  ///
+  /// transaction_history is not readable directly by the app (RLS), so this
+  /// uses each product's last sale from analytics_summary_v1 — the same
+  /// source as Analytics > Dead stock watch. Returns null when the read fails
+  /// (for example a non-admin session), so a failure never marks items dead.
+  Future<Set<String>?> _loadSoldWithinDeadStockWindow(
+    String locId,
+    DateTime nowUtc,
+  ) async {
+    try {
+      final periodEnd = nowUtc.add(const Duration(microseconds: 1));
+      final periodStart = nowUtc.subtract(const Duration(days: 1));
+      final summary = await loadAnalyticsSummary(
+        periodStart: periodStart,
+        periodEnd: periodEnd,
+        previousStart: periodStart.subtract(const Duration(days: 1)),
+        monthStart: periodStart,
+      );
+      final stock = summary['stock'];
+      if (stock is! Map) return null;
+      final cutoff = nowUtc.subtract(deadStockWindow);
+      final sold = <String>{};
+      stock.forEach((productId, value) {
+        final lastSale = value is Map
+            ? DateTime.tryParse(value['last_sale']?.toString() ?? '')
+            : null;
+        if (lastSale != null && !lastSale.toUtc().isBefore(cutoff)) {
+          sold.add(productId.toString());
+        }
+      });
+      return sold;
+    } catch (e) {
+      AppLogger.error('Error loading dead stock sales', error: e);
+      return null;
+    }
+  }
+
+  bool get deadStockLoaded => _deadStockLoaded;
+
+  /// True when the item is active, has stock on hand, and had no checkout in
+  /// the last [deadStockWindow] (or has never sold).
+  bool isDeadStock(InventoryItem item) =>
+      _deadStockLoaded &&
+      !isDisabled(item.id) &&
+      item.quantity > 0 &&
+      !_soldWithinDeadStockWindow.contains(item.id);
 
   void _scheduleRollingSalesExpiry() {
     _rollingSalesExpiryTimer?.cancel();
@@ -871,11 +940,6 @@ class InventoryController {
     _publishRuntimeSettings();
   }
 
-  String _hashPassword(String password) {
-    final bytes = utf8.encode(password);
-    return sha256.convert(bytes).toString();
-  }
-
   Future<void> loadSystemSettings() async {
     _measurementSettingsActivated = true;
     await Future.wait<void>([
@@ -1021,27 +1085,7 @@ class InventoryController {
     final accountId = currentUserNumericId;
     if (locationId == null) return;
     try {
-      Map<String, dynamic>? response;
-      try {
-        response = await supabase
-            .from('store_settings')
-            .select(
-              'gcash_qr_url, gcash_account_name, gcash_number, '
-              'gcash_alt_qr_url, gcash_alt_account_name, gcash_alt_number, '
-              'cashier_auto_approved_discount_limit_pct',
-            )
-            .eq('location_id', locationId)
-            .maybeSingle();
-      } catch (_) {
-        response = await supabase
-            .from('store_settings')
-            .select(
-              'gcash_qr_url, gcash_account_name, gcash_number, '
-              'cashier_auto_approved_discount_limit_pct',
-            )
-            .eq('location_id', locationId)
-            .maybeSingle();
-      }
+      final response = await fetchStoreSettingsSnapshot();
       if (activeLocationId != locationId || currentUserNumericId != accountId) {
         return;
       }
@@ -1999,64 +2043,35 @@ class InventoryController {
     }
     final quantityChange = updatedItem.quantity - oldItem.quantity;
 
-    // Product details remain a normal save. Quantity and its history entry are
-    // committed together by adjust_inventory_quantity_v1 below.
-    if (useStage6b7SecureProductAccess) {
-      final savedProduct = await supabase.rpc(
-        'product_details_update_v3',
-        params: <String, dynamic>{
-          'p_session_token': _requireSessionToken(),
-          'p_product_id': updatedItem.id,
-          'p_product_name': updatedItem.name,
-          'p_sku': updatedItem.sku,
-          'p_product_price': updatedItem.price,
-          'p_description': updatedItem.description,
-          'p_manufacturer': updatedItem.manufacturer,
-          'p_model': updatedItem.model,
-          'p_product_size': updatedItem.productSize,
-          'p_color': updatedItem.color,
-          'p_shelf_level': updatedItem.shelfLevel,
-          'p_bin_number': updatedItem.binNumber,
-          'p_image_url': updatedItem.imageUrl,
-          'p_unit': updatedItem.unit,
-          'p_max_quantity': updatedItem.maxQuantity,
-          'p_requires_loading': updatedItem.requiresLoading,
-        },
+    // Save product details and map placement through the session-authorized
+    // function. Quantity and its history entry use the separate adjustment RPC.
+    final savedProduct = await supabase.rpc(
+      'product_details_update_v4',
+      params: <String, dynamic>{
+        'p_session_token': _requireSessionToken(),
+        'p_product_id': updatedItem.id,
+        'p_product_name': updatedItem.name,
+        'p_sku': updatedItem.sku,
+        'p_product_price': updatedItem.price,
+        'p_description': updatedItem.description,
+        'p_manufacturer': updatedItem.manufacturer,
+        'p_model': updatedItem.model,
+        'p_product_size': updatedItem.productSize,
+        'p_color': updatedItem.color,
+        'p_category': updatedItem.category,
+        'p_map_element_id': updatedItem.locationId,
+        'p_shelf_level': updatedItem.shelfLevel,
+        'p_bin_number': updatedItem.binNumber,
+        'p_image_url': updatedItem.imageUrl,
+        'p_unit': updatedItem.unit,
+        'p_max_quantity': updatedItem.maxQuantity,
+        'p_requires_loading': updatedItem.requiresLoading,
+      },
+    );
+    if (savedProduct != true) {
+      throw const AppUserFacingException(
+        'Product was not saved. Refresh inventory and try again.',
       );
-      if (savedProduct != true) {
-        throw const AppUserFacingException(
-          'Product was not saved. Refresh inventory and try again.',
-        );
-      }
-    } else {
-      final savedProduct = await supabase
-          .from('products')
-          .update({
-            'product_name': updatedItem.name,
-            'sku': updatedItem.sku,
-            'category': updatedItem.category,
-            'product_price': updatedItem.price,
-            'description': updatedItem.description,
-            'manufacturer': updatedItem.manufacturer,
-            'model': updatedItem.model,
-            'product_size': updatedItem.productSize,
-            'color': updatedItem.color,
-            'shelf_level': updatedItem.shelfLevel,
-            'bin_number': updatedItem.binNumber,
-            'image_url': updatedItem.imageUrl,
-            'unit': updatedItem.unit,
-            'max_quantity': updatedItem.maxQuantity,
-            'requires_loading': updatedItem.requiresLoading,
-          })
-          .eq('id', updatedItem.id)
-          .eq('location_id', locationId)
-          .select('id')
-          .maybeSingle();
-      if (savedProduct == null) {
-        throw const AppUserFacingException(
-          'Product was not saved. Refresh inventory and try again.',
-        );
-      }
     }
 
     String? transactionId;
@@ -2178,7 +2193,7 @@ class InventoryController {
     if (error is PostgrestException &&
         (((error.code == 'PGRST202' || error.code == '42883') &&
                 (details.contains('create_product_v3') ||
-                    details.contains('product_details_update_v3'))) ||
+                    details.contains('product_details_update_v4'))) ||
             (error.code == '42703' && details.contains('color')))) {
       throw const AppUserFacingException(
         'Product setup is incomplete. Please ask an administrator to update the database.',
@@ -2687,17 +2702,10 @@ class InventoryController {
       return;
     }
     try {
-      final response = useStage6b6SecureAccess
-          ? await supabase.rpc(
-              'staff_configuration_snapshot_v1',
-              params: <String, dynamic>{
-                'p_session_token': _requireSessionToken(),
-              },
-            )
-          : await supabase
-                .from('profiles')
-                .select()
-                .eq('location_id', locationId);
+      final response = await supabase.rpc(
+        'staff_configuration_snapshot_v1',
+        params: <String, dynamic>{'p_session_token': _requireSessionToken()},
+      );
       if (activeLocationId != locationId ||
           currentUserId != userId ||
           currentUserRole?.toLowerCase() != 'admin') {
@@ -2823,37 +2831,19 @@ class InventoryController {
 
     late final Map<String, dynamic> row;
     try {
-      final inserted = useStage6b6SecureAccess
-          ? await supabase.rpc(
-              'staff_create_v1',
-              params: <String, dynamic>{
-                'p_session_token': _requireSessionToken(),
-                'p_name': name,
-                'p_username': username,
-                'p_password': password,
-                'p_role': role,
-                'p_email': normalizeOptionalStaffField(email),
-                'p_phone': normalizeOptionalStaffField(phone),
-                'p_address': normalizeOptionalStaffField(address),
-              },
-            )
-          : await supabase
-                .from('profiles')
-                .insert(
-                  buildStaffCreationPayload(
-                    name: name,
-                    username: username,
-                    passwordHash: _hashPassword(password),
-                    role: role,
-                    locationId: locId,
-                    email: email,
-                    phone: phone,
-                    address: address,
-                    mustChangePassword: roleRequiresForcedPasswordChange(role),
-                  ),
-                )
-                .select()
-                .single();
+      final inserted = await supabase.rpc(
+        'staff_create_v1',
+        params: <String, dynamic>{
+          'p_session_token': _requireSessionToken(),
+          'p_name': name,
+          'p_username': username,
+          'p_password': password,
+          'p_role': role,
+          'p_email': normalizeOptionalStaffField(email),
+          'p_phone': normalizeOptionalStaffField(phone),
+          'p_address': normalizeOptionalStaffField(address),
+        },
+      );
       row = Map<String, dynamic>.from(inserted);
     } on PostgrestException catch (error) {
       final constraint = staffCreationConstraintName(
@@ -2980,20 +2970,13 @@ class InventoryController {
     if (activeLocationId == null) return null;
     final targetId = int.tryParse(id);
     if (targetId == null) return null;
-    final response = useStage6b6SecureAccess
-        ? await supabase.rpc(
-            'staff_profile_v1',
-            params: <String, dynamic>{
-              'p_session_token': _requireSessionToken(),
-              'p_target_profile_id': targetId,
-            },
-          )
-        : await supabase
-              .from('profiles')
-              .select()
-              .eq('id', id)
-              .eq('location_id', activeLocationId!)
-              .maybeSingle();
+    final response = await supabase.rpc(
+      'staff_profile_v1',
+      params: <String, dynamic>{
+        'p_session_token': _requireSessionToken(),
+        'p_target_profile_id': targetId,
+      },
+    );
     return response == null ? null : Map<String, dynamic>.from(response as Map);
   }
 
@@ -3161,12 +3144,13 @@ class InventoryController {
     late final Future<List<Map<String, dynamic>>> request;
     request =
         () async {
-          final response = await supabase
-              .from('transaction_history')
-              .select('*, profiles(name, role)')
-              .eq('location_id', locationId)
-              .eq('product_id', productId)
-              .order('created_at', ascending: false);
+          final response = await supabase.rpc(
+            'product_stock_history_v1',
+            params: <String, dynamic>{
+              'p_session_token': _requireSessionToken(),
+              'p_product_id': productId,
+            },
+          );
 
           if (activeLocationId != locationId) {
             throw StateError('Transaction history location changed.');
@@ -3176,7 +3160,8 @@ class InventoryController {
           }
 
           final result = List<Map<String, dynamic>>.unmodifiable(
-            List<Map<String, dynamic>>.from(response),
+            (response as List<dynamic>)
+                .map((row) => Map<String, dynamic>.from(row as Map)),
           );
           if (_productHistoryGeneration == generation &&
               activeLocationId == locationId) {
@@ -4152,6 +4137,8 @@ class InventoryController {
     bool soloHandled = false,
     HelperAssignmentCandidate? assignedHelper,
     HelperAssignmentCandidate? assignedBodegero,
+    String? truckIdentifier,
+    String? bodegeroNote,
   }) async {
     final locId = activeLocationId;
     if (locId == null) return null;
@@ -4166,25 +4153,24 @@ class InventoryController {
       // POS_BODEGERO_ASSIGNMENT_V1: use existing checkout RPC for auto;
       // opt into the guarded atomic RPC only for explicit manual selection.
       final rpcParams = <String, dynamic>{
-          'p_session_token': _requireSessionToken(),
-          'p_items': items.map((i) => i.toJson()).toList(growable: false),
-          'p_total_amount': totalAmount,
-          'p_discount_amount': discountAmount,
-          'p_discount_mode': discountMode,
-          'p_discount_value': discountValue,
-          'p_discount_reason': discountReason?.trim(),
-          'p_checkout_token': checkoutToken,
-          'p_discount_approval_request_id': discountApprovalRequestId,
-          'p_solo_handled': soloHandled,
-          'p_assigned_helper_id': initialAssignment['assigned_helper_id'],
-          'p_assigned_helper_name': initialAssignment['assigned_helper_name'],
-          'p_assigned_at': initialAssignment['assigned_at'],
-          'p_assigned_by_admin_id': initialAssignment['assigned_by_admin_id'],
-          'p_assigned_by_admin_name':
-              initialAssignment['assigned_by_admin_name'],
-          'p_payment_mode': paymentMode ?? 'Cash',
-          'p_cash_given': cashGiven,
-          'p_change_amount': changeAmount,
+        'p_session_token': _requireSessionToken(),
+        'p_items': items.map((i) => i.toJson()).toList(growable: false),
+        'p_total_amount': totalAmount,
+        'p_discount_amount': discountAmount,
+        'p_discount_mode': discountMode,
+        'p_discount_value': discountValue,
+        'p_discount_reason': discountReason?.trim(),
+        'p_checkout_token': checkoutToken,
+        'p_discount_approval_request_id': discountApprovalRequestId,
+        'p_solo_handled': soloHandled,
+        'p_assigned_helper_id': initialAssignment['assigned_helper_id'],
+        'p_assigned_helper_name': initialAssignment['assigned_helper_name'],
+        'p_assigned_at': initialAssignment['assigned_at'],
+        'p_assigned_by_admin_id': initialAssignment['assigned_by_admin_id'],
+        'p_assigned_by_admin_name': initialAssignment['assigned_by_admin_name'],
+        'p_payment_mode': paymentMode ?? 'Cash',
+        'p_cash_given': cashGiven,
+        'p_change_amount': changeAmount,
       };
       if (assignedBodegero != null) {
         rpcParams['p_selected_bodegero_id'] = assignedBodegero.id;
@@ -4195,7 +4181,26 @@ class InventoryController {
             : 'create_customer_order_with_bodegero_v1',
         params: rpcParams,
       );
-      return CustomerOrder.fromJson(Map<String, dynamic>.from(response as Map));
+      var order = CustomerOrder.fromJson(
+        Map<String, dynamic>.from(response as Map),
+      );
+      if (items.any(
+        (item) => findAnyItemById(item.productId)?.requiresLoading == true,
+      )) {
+        final updated = await supabase.rpc(
+          'set_order_loading_instructions_v1',
+          params: <String, dynamic>{
+            'p_session_token': _requireSessionToken(),
+            'p_order_id': order.id,
+            'p_truck_identifier': truckIdentifier,
+            'p_bodegero_note': bodegeroNote,
+          },
+        );
+        order = CustomerOrder.fromJson(
+          Map<String, dynamic>.from(updated as Map),
+        );
+      }
+      return order;
     } catch (error, stackTrace) {
       _throwCriticalOperationError(
         'Transactional checkout failed',
@@ -4203,6 +4208,21 @@ class InventoryController {
         stackTrace,
       );
     }
+  }
+
+  Future<String> customerOrderTrackingToken(String orderId) async {
+    final response = await supabase.rpc(
+      'customer_order_tracking_token_v1',
+      params: <String, dynamic>{
+        'p_session_token': _requireSessionToken(),
+        'p_order_id': orderId,
+      },
+    );
+    final token = response?.toString() ?? '';
+    if (token.isEmpty) {
+      throw StateError('Order tracking link is unavailable.');
+    }
+    return token;
   }
 
   Future<void> cancelOrder(CustomerOrder order) async {
@@ -4427,6 +4447,8 @@ class InventoryController {
     _rollingSalesExpiryTimer?.cancel();
     _rollingSalesByProduct = <String, List<RollingSale>>{};
     _cancelledCheckoutOperationIds = <String>{};
+    _soldWithinDeadStockWindow = <String>{};
+    _deadStockLoaded = false;
     _inventorySnapshotLocationId = null;
     _inventorySnapshotLoaded = false;
     _publishInventorySnapshot();
@@ -4821,7 +4843,7 @@ class InventoryController {
 
   Future<Map<String, dynamic>?> getOrderLoadingProof(String orderId) async {
     final response = await supabase.rpc(
-      'get_order_loading_proof_v1',
+      'get_order_loading_proof_v2',
       params: <String, dynamic>{
         'p_session_token': _requireSessionToken(),
         'p_order_id': orderId,
@@ -4834,16 +4856,18 @@ class InventoryController {
     required String orderId,
     required String truckPlate,
     required Map<String, double> loadedQuantities,
-    required Uint8List photoJpeg,
+    required Uint8List truckPhotoJpeg,
+    required Uint8List goodsPhotoJpeg,
   }) async {
     final response = await supabase.rpc(
-      'finish_order_loading_v1',
+      'finish_order_loading_v2',
       params: <String, dynamic>{
         'p_session_token': _requireSessionToken(),
         'p_order_id': orderId,
         'p_truck_plate': truckPlate,
         'p_loaded_quantities': loadedQuantities,
-        'p_photo_base64': base64Encode(photoJpeg),
+        'p_truck_photo_base64': base64Encode(truckPhotoJpeg),
+        'p_goods_photo_base64': base64Encode(goodsPhotoJpeg),
       },
     );
     final order = _acceptUpdatedOrder(response);
@@ -5257,14 +5281,11 @@ class InventoryController {
   }
 
   Future<List<MapElement>> _readMapLayout(String locId) async {
-    final Map<String, dynamic>? locationResponse = await supabase
-        .from('locations')
-        .select('layout_data')
-        .eq('id', locId)
-        .maybeSingle();
-
-    final dynamic storedLayout = locationResponse?['layout_data'];
-    if (storedLayout == null) return <MapElement>[];
+    final dynamic storedLayout = await supabase.rpc(
+      'read_store_map_v1',
+      params: <String, dynamic>{'p_session_token': _requireSessionToken()},
+    );
+    if (activeLocationId != locId) return <MapElement>[];
     return _decodeMapLayoutValue(storedLayout);
   }
 
