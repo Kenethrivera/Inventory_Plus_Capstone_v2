@@ -291,6 +291,24 @@ class SupabaseForecastAdapter:
             "p_session_token": session_token, "p_product_id": product_id,
         }).execute().data
 
+    def load_restock_cycles(self, session_token: str) -> dict[str, list[datetime]]:
+        """Last 3 stock-in dates (180 days) per product in the session store.
+
+        Reads ``forecast_restock_cycles_v1`` once for the whole location; see
+        ``database/restock_cycle_reads_v1.sql``.
+        """
+        rows = self._client.call_rpc_rows(
+            "forecast_restock_cycles_v1", {"p_session_token": session_token},
+        )
+        cycles: dict[str, list[datetime]] = {}
+        for row in rows:
+            product_id = str(row.get("product_id") or "").strip()
+            dates = row.get("restock_dates")
+            if not product_id or not isinstance(dates, list):
+                continue
+            cycles[product_id] = sorted(_parse_datetime(value) for value in dates)
+        return cycles
+
     def load_replenishment_configuration(
         self,
         *,

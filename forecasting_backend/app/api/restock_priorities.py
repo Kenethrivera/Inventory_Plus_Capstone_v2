@@ -53,6 +53,47 @@ def _unavailable_reason(stage: str, error: Exception) -> tuple[str, str]:
     return "recommendation_inputs_invalid", "The saved forecast or current inputs could not be used for a recommendation."
 
 
+_FORECAST_HORIZON_DAYS = Decimal(28)
+_CYCLE_RESTOCK_COUNT = 3
+
+
+def _apply_restock_cycle_gate(row: dict[str, Any], analysis: Any,
+                              restock_dates: Any) -> None:
+    """Hold back restocks the product's own restock cycle does not need yet.
+
+    The cycle is the mean gap between the last 3 stock-ins (180-day window),
+    capped at the 28-day forecast horizon so it never extends past the
+    LightGBM forecast. Only a "no" can be added here: when stock is above the
+    cycle reorder point the item becomes ``sufficient_inventory``; otherwise
+    the engine's status and quantity are kept unchanged.
+    """
+    if not isinstance(restock_dates, (list, tuple)) or len(restock_dates) < _CYCLE_RESTOCK_COUNT:
+        row["restock_gate"] = "insufficient_restock_history"
+        return
+    try:
+        dates = sorted(restock_dates)[-_CYCLE_RESTOCK_COUNT:]
+        span_days = Decimal(str((dates[-1] - dates[0]).total_seconds())) / Decimal(86400)
+        cycle_days = span_days / (_CYCLE_RESTOCK_COUNT - 1)
+        cycle_days = min(_FORECAST_HORIZON_DAYS, max(Decimal(1), cycle_days))
+        insight = analysis["preliminary_restocking_insight"]
+        predicted = _number(insight["predicted_demand"])
+        available = _number(insight["available_inventory"])
+    except (KeyError, TypeError, ValueError, ArithmeticError, AttributeError):
+        row["restock_gate"] = "forecast_inputs_unavailable"
+        return
+    if predicted is None or available is None or predicted < 0:
+        row["restock_gate"] = "forecast_inputs_unavailable"
+        return
+    cycle_point = predicted / _FORECAST_HORIZON_DAYS * cycle_days
+    row["restock_cycle_days"] = str(cycle_days.quantize(Decimal("0.01")))
+    row["cycle_reorder_point"] = str(cycle_point.quantize(Decimal("0.0001")))
+    if available > cycle_point:
+        row["restock_gate"] = "above_cycle_reorder_point"
+        row["status"] = "sufficient_inventory"
+    else:
+        row["restock_gate"] = "at_or_below_cycle_reorder_point"
+
+
 class StoreRestockPriorityReader:
     """Cache one complete ranked scope; pagination never changes the ranking."""
 
@@ -191,6 +232,20 @@ class StoreRestockPriorityReader:
                         (item["product"].get("name") or "").casefold() or needle in
                         (item["product"].get("sku") or "").casefold()]
 
+        # One location-wide read of recent restock dates. Missing method (e.g.
+        # synthetic adapter), missing SQL function or any failure means no
+        # cycle gate: recommendations stay exactly as the engine returns them.
+        restock_cycles: dict[str, Any] = {}
+        cycles_loaded = False
+        load_cycles = getattr(self._adapter, "load_restock_cycles", None)
+        if callable(load_cycles):
+            try:
+                loaded = load_cycles(session_token)
+                if isinstance(loaded, dict):
+                    restock_cycles, cycles_loaded = loaded, True
+            except Exception:
+                restock_cycles = {}
+
         def evaluate(item: dict[str, Any]) -> dict[str, Any]:
             product = item["product"]
             product_id_value = product["product_id"]
@@ -205,6 +260,8 @@ class StoreRestockPriorityReader:
                 "reorder_gap_ratio": None, "target_gap_ratio": None,
                 "forecast_job_status": (item.get("job") or {}).get("status"),
                 "forecast_status": item["status"],
+                "restock_cycle_days": None, "cycle_reorder_point": None,
+                "restock_gate": None,
             }
             status = item["status"]
             if status == "stale":
@@ -247,6 +304,11 @@ class StoreRestockPriorityReader:
                         row["reorder_gap_ratio"] = str(max(Decimal(0), reorder - position) / reorder)
                     if position is not None and target is not None and target > 0:
                         row["target_gap_ratio"] = str(max(Decimal(0), target - position) / target)
+                    if cycles_loaded:
+                        _apply_restock_cycle_gate(
+                            row, analysis, restock_cycles.get(product_id_value))
+                    else:
+                        row["restock_gate"] = "restock_cycles_unavailable"
                 except (DataUnavailableError, ProductNotFoundError, httpx.HTTPError,
                         KeyError, IndexError, TypeError, ValueError) as error:
                     row["status"] = "unavailable"

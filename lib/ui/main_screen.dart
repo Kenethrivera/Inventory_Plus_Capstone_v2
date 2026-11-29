@@ -2454,6 +2454,7 @@ class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
               onOpenInventory: () => _selectMainIndex(inventoryIndex),
               onOpenStaff: () => _selectMainIndex(performanceIndex),
               staffPresence: _staffPresenceService,
+              forecastApi: _configuredForecastApi,
             ),
           );
 

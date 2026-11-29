@@ -4,12 +4,43 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../data/inventory.dart';
+import '../../logic/forecast_portfolio.dart';
 import '../../logic/inventory_approval.dart';
+import '../../logic/inventory_controller.dart' show StockStatus;
 import '../../logic/staff_availability.dart';
 import '../../services/staff_presence_service.dart';
 import '../order_assignee_label.dart';
 import '../../logic/order_assignment_status.dart';
 import 'order_details_drawer.dart';
+
+/// What the Overview knows about the forecasting module's restock decisions.
+///
+/// Stock alerts only warn; these recommendations decide whether to restock
+/// and how many.
+class OverviewRestockRecommendations {
+  const OverviewRestockRecommendations.loading()
+    : isLoading = true,
+      isUnavailable = false,
+      totalCount = 0,
+      items = const <ReplenishmentPriority>[];
+
+  const OverviewRestockRecommendations.unavailable()
+    : isLoading = false,
+      isUnavailable = true,
+      totalCount = 0,
+      items = const <ReplenishmentPriority>[];
+
+  const OverviewRestockRecommendations.loaded({
+    required this.totalCount,
+    required this.items,
+  }) : isLoading = false,
+       isUnavailable = false;
+
+  final bool isLoading;
+  final bool isUnavailable;
+  final int totalCount;
+  final List<ReplenishmentPriority> items;
+}
 
 /// The admin landing page. All figures come from the current store snapshots.
 class OperationsOverview extends StatefulWidget {
@@ -28,6 +59,9 @@ class OperationsOverview extends StatefulWidget {
     required this.onPayments,
     this.orderUpdates,
     this.loadLoadingProof,
+    this.stockStatusFor,
+    this.restockRecommendations,
+    this.onForecasting,
   });
 
   final String name;
@@ -44,6 +78,14 @@ class OperationsOverview extends StatefulWidget {
   final Stream<List<CustomerOrder>>? orderUpdates;
   final Future<Map<String, dynamic>?> Function(String orderId)?
   loadLoadingProof;
+
+  /// Admin Low/Critical rule (same as the Inventory page). When null the
+  /// overview falls back to the legacy "10 or fewer" warning.
+  final StockStatus Function(InventoryItem item)? stockStatusFor;
+
+  /// Restocking module's decisions. Null hides the section.
+  final OverviewRestockRecommendations? restockRecommendations;
+  final VoidCallback? onForecasting;
 
   static const orange = Color(0xFFC83D08);
   static const ink = Color(0xFF171717);
@@ -118,8 +160,7 @@ class _OperationsOverviewState extends State<OperationsOverview> {
     final preparing = pending.where((o) => !waiting.contains(o)).toList();
     final ready = orders.where((o) => o.status == 'prepared').toList()
       ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
-    final alerts = items.where((item) => item.quantity <= 10).toList()
-      ..sort((a, b) => a.quantity.compareTo(b.quantity));
+    final alerts = _stockAlerts();
     final firstName = name.trim().split(RegExp(r'\s+')).first;
     final greeting = now.hour < 12
         ? 'Good morning'
@@ -483,19 +524,202 @@ class _OperationsOverviewState extends State<OperationsOverview> {
     );
   }
 
-  Widget _attention(List<InventoryItem> alerts) => _panel(
+  List<({InventoryItem item, StockStatus status})> _stockAlerts() {
+    StockStatus legacy(InventoryItem item) => item.quantity <= 0
+        ? StockStatus.out
+        : item.quantity <= 10
+        ? StockStatus.critical
+        : StockStatus.ok;
+    final statusFor = widget.stockStatusFor ?? legacy;
+    return [
+      for (final item in items) (item: item, status: statusFor(item)),
+    ].where((alert) => alert.status != StockStatus.ok).toList()..sort((a, b) {
+      final rank = _alertRank(a.status).compareTo(_alertRank(b.status));
+      return rank != 0 ? rank : a.item.quantity.compareTo(b.item.quantity);
+    });
+  }
+
+  static int _alertRank(StockStatus status) => switch (status) {
+    StockStatus.out => 0,
+    StockStatus.critical => 1,
+    StockStatus.low => 2,
+    StockStatus.ok => 3,
+  };
+
+  static String _alertLabel(StockStatus status) => switch (status) {
+    StockStatus.out => 'Out of stock',
+    StockStatus.critical => 'Critical',
+    StockStatus.low => 'Low',
+    StockStatus.ok => 'In stock',
+  };
+
+  static Color _alertColor(StockStatus status) => switch (status) {
+    StockStatus.low => const Color(0xFFB7791F),
+    StockStatus.ok => const Color(0xFF168046),
+    _ => const Color(0xFFDC2626),
+  };
+
+  static String _quantity(double value) => value == value.roundToDouble()
+      ? value.toStringAsFixed(0)
+      : value.toStringAsFixed(2);
+
+  Widget _caption(String text) => Align(
+    alignment: Alignment.centerLeft,
+    child: Padding(
+      padding: const EdgeInsets.only(top: 2),
+      child: Text(
+        text,
+        style: const TextStyle(color: muted, fontSize: 11.5, height: 1.35),
+      ),
+    ),
+  );
+
+  Widget _restockSection() {
+    final recommendations = widget.restockRecommendations!;
+    final onForecasting = widget.onForecasting ?? () {};
+    final Widget body;
+    if (recommendations.isLoading) {
+      body = const Align(
+        alignment: Alignment.centerLeft,
+        child: SizedBox(
+          width: 16,
+          height: 16,
+          child: CircularProgressIndicator(strokeWidth: 2, color: muted),
+        ),
+      );
+    } else if (recommendations.isUnavailable) {
+      body = const Align(
+        alignment: Alignment.centerLeft,
+        child: Text(
+          'Recommendations unavailable. Open Forecasting.',
+          style: TextStyle(color: muted),
+        ),
+      );
+    } else if (recommendations.items.isEmpty) {
+      body = const Align(
+        alignment: Alignment.centerLeft,
+        child: Text(
+          'No restock needed right now',
+          style: TextStyle(color: muted),
+        ),
+      );
+    } else {
+      body = Column(
+        children: [
+          for (final row in recommendations.items.take(3))
+            Padding(
+              padding: const EdgeInsets.only(bottom: 9),
+              child: InkWell(
+                key: ValueKey('overview-restock-${row.productId}'),
+                onTap: onForecasting,
+                child: Row(
+                  children: [
+                    Container(
+                      width: 35,
+                      height: 35,
+                      decoration: BoxDecoration(
+                        color: canvas,
+                        borderRadius: BorderRadius.circular(9),
+                        border: Border.all(color: line),
+                      ),
+                      child: const Icon(
+                        LucideIcons.packagePlus,
+                        size: 16,
+                        color: muted,
+                      ),
+                    ),
+                    const SizedBox(width: 9),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            row.productName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: ink,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                          Text(
+                            row.suggestedQuantity == null
+                                ? 'Quantity needs review'
+                                : 'Order ${_quantity(row.suggestedQuantity!)} ${row.inventoryUnit}',
+                            style: const TextStyle(color: muted, fontSize: 12),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 5),
+                    _badge(
+                      row.status == 'recommend_order'
+                          ? 'Restock suggested'
+                          : 'Review',
+                      row.status == 'recommend_order'
+                          ? const Color(0xFF15803D)
+                          : const Color(0xFFB7791F),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 14),
+      child: Column(
+        children: [
+          _sectionTitle(
+            'Restock recommendations'
+            '${recommendations.isLoading || recommendations.isUnavailable ? '' : ' · ${recommendations.totalCount}'}',
+            'Forecasting',
+            onForecasting,
+            compact: true,
+          ),
+          _caption(
+            'Decides whether to restock and how many, from the 28-day forecast.',
+          ),
+          const SizedBox(height: 9),
+          body,
+        ],
+      ),
+    );
+  }
+
+  Widget _attention(List<({InventoryItem item, StockStatus status})> alerts) {
+    final recommended = <String, ReplenishmentPriority>{
+      for (final row
+          in widget.restockRecommendations?.items ??
+              const <ReplenishmentPriority>[])
+        row.productId: row,
+    };
+    return _panel(
     Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Padding(
-          padding: EdgeInsets.all(20),
-          child: Text(
-            'Needs your attention',
-            style: TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w700,
-              color: ink,
-            ),
+        Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Needs your attention',
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: ink,
+                ),
+              ),
+              if (widget.restockRecommendations != null) ...[
+                const SizedBox(height: 4),
+                const Text(
+                  'Alerts warn you. Restock recommendations decide.',
+                  style: TextStyle(color: muted, fontSize: 12),
+                ),
+              ],
+            ],
           ),
         ),
         const Divider(height: 1, color: line),
@@ -574,6 +798,8 @@ class _OperationsOverviewState extends State<OperationsOverview> {
                 onInventory,
                 compact: true,
               ),
+              if (widget.stockStatusFor != null)
+                _caption('Warning only: below your Low/Critical settings.'),
               const SizedBox(height: 9),
               if (alerts.isEmpty)
                 const Align(
@@ -587,7 +813,7 @@ class _OperationsOverviewState extends State<OperationsOverview> {
                 ...alerts
                     .take(3)
                     .map(
-                      (item) => Padding(
+                      (alert) => Padding(
                         padding: const EdgeInsets.only(bottom: 9),
                         child: Row(
                           children: [
@@ -611,7 +837,7 @@ class _OperationsOverviewState extends State<OperationsOverview> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    item.name,
+                                    alert.item.name,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(
@@ -620,7 +846,10 @@ class _OperationsOverviewState extends State<OperationsOverview> {
                                     ),
                                   ),
                                   Text(
-                                    '${item.quantity.toStringAsFixed(0)} ${item.unit} on hand',
+                                    '${alert.item.quantity.toStringAsFixed(0)} ${alert.item.unit} on hand'
+                                    '${recommended[alert.item.id]?.suggestedQuantity != null ? ' · restock ${_quantity(recommended[alert.item.id]!.suggestedQuantity!)}' : ''}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(
                                       color: muted,
                                       fontSize: 12,
@@ -631,8 +860,8 @@ class _OperationsOverviewState extends State<OperationsOverview> {
                             ),
                             const SizedBox(width: 5),
                             _badge(
-                              item.quantity <= 0 ? 'Out of stock' : 'Critical',
-                              const Color(0xFFDC2626),
+                              _alertLabel(alert.status),
+                              _alertColor(alert.status),
                             ),
                           ],
                         ),
@@ -641,9 +870,14 @@ class _OperationsOverviewState extends State<OperationsOverview> {
             ],
           ),
         ),
+        if (widget.restockRecommendations != null) ...[
+          const Divider(height: 1, color: line),
+          _restockSection(),
+        ],
       ],
     ),
   );
+  }
 
   Widget _staff() => AnimatedBuilder(
     animation: presence ?? _silent,
