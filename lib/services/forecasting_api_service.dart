@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 
 import '../logic/seasonal_learning_lab.dart';
 import 'forecasting_performance_diagnostics.dart';
+import 'verified_forecast_performance.dart';
 
 const bool forecastSnapshotModeEnabled = bool.fromEnvironment(
   'FORECAST_SNAPSHOT_MODE',
@@ -193,13 +194,42 @@ abstract interface class ForecastingApiService {
   });
 }
 
+abstract interface class FrozenReceiptEvaluationService {
+  Future<Map<String, dynamic>> loadFrozenReceiptEvaluation({required String sessionToken});
+}
+
 abstract interface class HistoricalForecastService {
   Future<Map<String, dynamic>> loadHistoricalSimulation({required String productId,
     required String sessionToken, required String model, required String cutoff,
     required String actualThrough});
 }
 
-class ForecastApiClient implements ForecastingApiService, HistoricalForecastService {
+abstract interface class M5BenchmarkService {
+  Future<Map<String, dynamic>> loadM5Catalog({required String sessionToken, String dataset = 'm5'});
+  Future<Map<String, dynamic>> runM5Simulation({required String sessionToken, required String seriesId, String model = 'lightgbm', String dataset = 'm5', String profile = 'deployed'});
+}
+
+class ForecastApiClient implements ForecastingApiService, HistoricalForecastService, M5BenchmarkService, FrozenReceiptEvaluationService {
+  @override
+  Future<Map<String, dynamic>> loadFrozenReceiptEvaluation({required String sessionToken}) {
+    final uri = _baseUri.resolve('/v1/forecasting/receipt-backtest/frozen');
+    return _send(() => _client.get(uri, headers: _headers(sessionToken)), requestTimeout: seasonalTimeout);
+  }
+
+
+  @override
+  Future<Map<String, dynamic>> loadM5Catalog({required String sessionToken, String dataset = 'm5'}) {
+    final uri = _baseUri.resolve('/v1/forecasting/benchmark/m5/catalog').replace(queryParameters: {'dataset': dataset});
+    return _send(() => _client.get(uri, headers: _headers(sessionToken)), requestTimeout: seasonalTimeout);
+  }
+
+  @override
+  Future<Map<String, dynamic>> runM5Simulation({required String sessionToken, required String seriesId, String model = 'lightgbm', String dataset = 'm5', String profile = 'deployed'}) {
+    final uri = _baseUri.resolve('/v1/forecasting/benchmark/m5/simulation')
+        .replace(queryParameters: {'series_id': seriesId, 'model': model, 'dataset': dataset, 'profile': profile});
+    return _send(() => _client.get(uri, headers: _headers(sessionToken)), requestTimeout: seasonalTimeout);
+  }
+
   @override
   Future<Map<String, dynamic>> loadMonitoringCycles({
     required List<String> productIds,
@@ -774,12 +804,20 @@ class ForecastApiClient implements ForecastingApiService, HistoricalForecastServ
           queryParameters: <String, String>{
             'location_id': locationId,
             'product_id': productId,
+            if (const bool.fromEnvironment('FORECAST_VERIFIED_ACCURACY'))
+              'performance_version': '2',
           },
         );
     final response = await _send(
       () => _client.get(uri, headers: _headers(sessionToken)),
     );
-    return ForecastPerformanceReport.fromJson(response);
+    if (const bool.fromEnvironment('FORECAST_VERIFIED_ACCURACY') &&
+        response['schema_version'] != 'forecast-performance-v2') {
+      throw const ForecastApiException('The updated accuracy endpoint is unavailable.');
+    }
+    final report = ForecastPerformanceReport.fromJson(response);
+    report.verifiedPerformance?.verifyScope(locationId, productId);
+    return report;
   }
 
   @override
@@ -1902,6 +1940,7 @@ class ForecastPerformanceReport {
     this.uniqueForecastWindowCount,
     this.representativePolicy = 'One saved prediction is evaluated per exact forecast window.',
     this.dataSourceWarning,
+    this.verifiedPerformance,
   });
 
   final String businessTimezone;
@@ -1910,11 +1949,23 @@ class ForecastPerformanceReport {
   final List<ForecastPerformanceItem> items;
   final List<ForecastPerformanceSummary> summariesByUnit;
   final List<String> limitations;
+  final VerifiedForecastPerformance? verifiedPerformance;
   final int? savedRecommendationCount;
   final int? uniqueForecastWindowCount;
   final String representativePolicy;
 
   factory ForecastPerformanceReport.fromJson(Map<String, dynamic> json) {
+    if (json['schema_version'] == 'forecast-performance-v2') {
+      final verified = VerifiedForecastPerformance.fromJson(json);
+      return ForecastPerformanceReport(
+        businessTimezone: verified.timezone,
+        dataSourceAvailable: true,
+        items: const <ForecastPerformanceItem>[],
+        summariesByUnit: const <ForecastPerformanceSummary>[],
+        limitations: verified.limitations,
+        verifiedPerformance: verified,
+      );
+    }
     final items = json['items'];
     final summaries = json['summaries_by_unit'];
     if (items is! List || summaries is! List) {

@@ -293,6 +293,18 @@ def create_app(
     )
     historical_simulation_lock = Lock()
 
+    @app.get("/v1/forecasting/receipt-backtest/frozen")
+    def frozen_receipt_backtest(authorization: str | None = Header(default=None)) -> dict:
+        from .frozen_receipt_evaluation import read_frozen_receipt_evaluation
+        try:
+            profile = service.authorize_admin(session_token=_bearer_token(authorization), requested_location_id=None)
+        except AuthenticationError as error:
+            raise HTTPException(401, str(error)) from error
+        except AuthorizationError as error:
+            raise HTTPException(403, str(error)) from error
+        return read_frozen_receipt_evaluation(configured, profile.location_id)
+
+
     @app.get("/v1/forecasting/implementation-manifest")
     def read_implementation_manifest(authorization: str | None = Header(default=None)) -> dict[str, object]:
         try:
@@ -316,6 +328,57 @@ def create_app(
                       "implementation_digest": identity.implementation_digest}
                 for key in ("blend", "mean28", "lightgbm", "seasonal_experimental")
                 for identity in (forecast_model_identity(service, key),)}
+
+    def _m5_folder(authorization: str | None):
+        import os
+        from pathlib import Path
+        try:
+            profile = service.authorize_admin(session_token=_bearer_token(authorization), requested_location_id=None)
+        except AuthenticationError as error:
+            raise HTTPException(status_code=401, detail=str(error)) from error
+        except AuthorizationError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        folder = os.environ.get("FORECAST_M5_INPUT_DIR", "").strip()
+        allowed = os.environ.get("FORECAST_M5_LOCATION_ID", "").strip()
+        if configured.deployment_environment not in {"development", "test"} or not folder or not allowed or profile.location_id != allowed:
+            raise HTTPException(status_code=403, detail="M5 benchmark is not enabled for this simulation location")
+        return Path(folder)
+
+    @app.get("/v1/forecasting/benchmark/m5/catalog")
+    def m5_catalog(authorization: str | None = Header(default=None), dataset: Literal["m5", "stage6a"] = "m5") -> dict[str, object]:
+        from .m5_benchmark import catalog_response
+        folder = _m5_folder(authorization)
+        try:
+            if dataset == "stage6a":
+                from .stage6a_benchmark import catalog_response as stage6a_catalog
+                return stage6a_catalog()
+            return catalog_response(folder)
+        except (OSError, ValueError, KeyError) as error:
+            logger.warning("M5 catalog validation failed: %s", error)
+            raise HTTPException(status_code=503, detail="M5 training package unavailable or invalid") from error
+
+    @app.get("/v1/forecasting/benchmark/m5/simulation")
+    def m5_simulation(series_id: str = Query(min_length=1, max_length=128),
+                      model: Literal["mean28", "lightgbm", "blend", "calibrated_blend", "seasonal_experimental"] = "lightgbm",
+                      authorization: str | None = Header(default=None),
+                      dataset: Literal["m5", "stage6a"] = "m5",
+                      profile: Literal["deployed", "manuscript"] = "deployed") -> dict[str, object]:
+        from .m5_benchmark import simulate
+        folder = _m5_folder(authorization)
+        if not historical_simulation_lock.acquire(blocking=False):
+            raise HTTPException(status_code=429, detail="A historical simulation is already running; try again shortly")
+        try:
+            if dataset == "stage6a":
+                from .stage6a_benchmark import simulate as stage6a_simulate
+                return stage6a_simulate(service, series_id, model, profile)
+            return simulate(folder, service, series_id, model, profile)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail="M5 series not found or dataset invalid") from error
+        except (ValueError, DemandDataError, OSError) as error:
+            logger.warning("M5 simulation validation failed: %s", error)
+            raise HTTPException(status_code=503, detail="M5 simulation input or model validation failed; check backend log") from error
+        finally:
+            historical_simulation_lock.release()
 
     @app.get("/v1/forecasting/products/{product_id}/historical-simulation")
     def historical_simulation(
@@ -1748,6 +1811,7 @@ def create_app(
         product_id: str,
         location_id: str | None = None,
         authorization: str | None = Header(default=None),
+        performance_version: int = Query(default=1, ge=1, le=2),
     ) -> dict[str, object]:
         """Compare saved predictions with completed sales; never writes data."""
         token = _bearer_token(authorization)
@@ -1757,6 +1821,19 @@ def create_app(
                 requested_location_id=location_id,
             )
             parsed_product_id = UUID(product_id)
+            if performance_version == 2:
+                from .forecast_performance_v2 import (
+                    ForecastPerformanceV2,
+                    verified_accuracy_enabled,
+                )
+                if not verified_accuracy_enabled():
+                    raise HTTPException(status_code=503, detail="Verified forecast accuracy is disabled")
+                return ForecastPerformanceV2(configured).evaluate(
+                    profile=profile,
+                    session_token=token,
+                    product_id=str(parsed_product_id),
+                    now=now(),
+                )
             rows = recommendation_tracking_source().tracking(
                 session_token=token,
                 product_id=parsed_product_id,

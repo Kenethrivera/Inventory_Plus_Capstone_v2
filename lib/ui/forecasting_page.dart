@@ -15,10 +15,14 @@ import '../services/app_logger.dart';
 import '../services/forecasting_api_service.dart';
 import '../services/forecasting_performance_diagnostics.dart';
 import 'forecast_jobs_view.dart';
+import 'complete_simulation_page.dart';
 import 'widgets/app_toast.dart';
+import '../services/verified_forecast_performance.dart';
+part 'widgets/verified_accuracy_table.dart';
 
 part 'forecast_overview_modals.dart';
 part 'restock_decision_support.dart';
+part 'forecast_m5_module.dart';
 
 const _forecastInk = Color(0xFF1C1917);
 const _forecastBody = Color(0xFF44403C);
@@ -166,6 +170,24 @@ class _ForecastingPageState extends State<ForecastingPage> {
   ForecastingApiService? _environmentApi;
   List<InventoryItem> _items = const <InventoryItem>[];
   _ForecastingView _selectedView = _ForecastingView.overview;
+  bool _historicalEvaluationMode = false;
+  int _historicalRefresh = 0;
+
+  void _setHistoricalEvaluationMode(bool enabled) {
+    if (enabled == _historicalEvaluationMode) return;
+    if (enabled && _api() is! FrozenReceiptEvaluationService) {
+      AppToast.error(context, 'Frozen evaluation is unavailable for this API client.');
+      return;
+    }
+    _ForecastDefinition.dismissOpen();
+    _invalidatePendingRequests();
+    setState(() {
+      _historicalEvaluationMode = enabled;
+      if (!enabled) _storeRestockNeedsRefresh = true;
+    });
+    if (!enabled) _loadActiveViewData();
+  }
+
   final GlobalKey<ForecastJobsViewState> _forecastJobsKey =
       GlobalKey<ForecastJobsViewState>();
   _TrackingSection _selectedTrackingSection = _TrackingSection.records;
@@ -252,13 +274,14 @@ class _ForecastingPageState extends State<ForecastingPage> {
 
   Future<void> _reactivelyPrepare(List<ForecastSnapshotItem> rows,
       {required bool overview}) async {
+    if (_historicalEvaluationMode) return;
     final model = _selectedModel;
     if (model == 'blend' || model == 'calibrated_blend') return;
     final location = widget.controller.activeLocationId;
     final session = _currentSessionDigest();
     final selection = overview ? _snapshotOverviewRequestKey : _snapshotProductRequestKey;
     final view = _selectedView;
-    bool stillSelected() => mounted && widget.isActive && view == _selectedView &&
+    bool stillSelected() => mounted && widget.isActive && !_historicalEvaluationMode && view == _selectedView &&
         model == _selectedModel && session == _currentSessionDigest() &&
         location == widget.controller.activeLocationId &&
         selection == (overview ? _snapshotOverviewRequestKey : _snapshotProductRequestKey);
@@ -369,6 +392,7 @@ class _ForecastingPageState extends State<ForecastingPage> {
   void didUpdateWidget(covariant ForecastingPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
+      _historicalEvaluationMode = false;
       _invalidatePendingRequests();
       _invalidateForecastResults(reload: false);
       unawaited(_inventorySubscription?.cancel());
@@ -433,8 +457,13 @@ class _ForecastingPageState extends State<ForecastingPage> {
     _forecastPerformanceLoading = false;
   }
 
+  bool get _m5ModuleEnabled =>
+      const bool.fromEnvironment('FORECAST_M5_BENCHMARK') &&
+      const String.fromEnvironment('FORECAST_M5_LOCATION_ID') != '' &&
+      widget.controller.activeLocationId == const String.fromEnvironment('FORECAST_M5_LOCATION_ID');
+
   void _loadActiveViewData() {
-    if (!mounted || !widget.isActive) return;
+    if (!mounted || !widget.isActive || _m5ModuleEnabled || _historicalEvaluationMode) return;
     switch (_selectedView) {
       case _ForecastingView.overview:
         unawaited(_loadOverview());
@@ -1950,6 +1979,18 @@ class _ForecastingPageState extends State<ForecastingPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (_m5ModuleEnabled) {
+      final api = _api();
+      if (api is! M5BenchmarkService) {
+        return const Center(child: Text('M5 benchmark API is unavailable.'));
+      }
+      final token = widget.controller.currentSessionToken;
+      return _M5ModulePage(
+        key: ValueKey('m5-${widget.controller.activeLocationId}-${sha256.convert(utf8.encode(token))}'),
+        api: api as M5BenchmarkService, sessionToken: token,
+        active: widget.isActive,
+      );
+    }
     return Scaffold(
       backgroundColor: _forecastBackground,
       body: LayoutBuilder(
@@ -1981,7 +2022,7 @@ class _ForecastingPageState extends State<ForecastingPage> {
                             fontWeight: FontWeight.w600, color: _forecastInk),
                         )),
                         _buildHeaderRefreshControl(),
-                        if (_selectedView == _ForecastingView.overview) ...[
+                        if (!_historicalEvaluationMode && _selectedView == _ForecastingView.overview) ...[
                           _ForecastDefinition(
                             label: 'Forecast coverage information',
                             definition: _overviewCoverageInformation(),
@@ -1999,12 +2040,44 @@ class _ForecastingPageState extends State<ForecastingPage> {
                         color: _forecastMuted,
                       ),
                     ),
+                    if (completeSimulationAllowed(widget.controller)) ...[
+                      const SizedBox(height: 12),
+                      OutlinedButton.icon(
+                        onPressed: () {
+                          if (!completeSimulationAllowed(widget.controller)) return;
+                          Navigator.of(context).push<void>(MaterialPageRoute<void>(
+                            builder: (_) => CompleteSimulationPage(controller: widget.controller),
+                          ));
+                        },
+                        icon: const Icon(Icons.play_circle_outline),
+                        label: const Text('Complete Simulation'),
+                      ),
+                    ],
+                    const SizedBox(height: 16),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        const Text('Forecasting mode', style: TextStyle(fontSize: 13, color: _forecastMuted)),
+                        ChoiceChip(label: const Text('Live Forecasting'),
+                          selected: !_historicalEvaluationMode,
+                          onSelected: (_) => _setHistoricalEvaluationMode(false)),
+                        ChoiceChip(label: const Text('Historical Backtest'),
+                          selected: _historicalEvaluationMode,
+                          onSelected: (_) => _setHistoricalEvaluationMode(true)),
+                      ],
+                    ),
                     const SizedBox(height: 20),
                     _ForecastViewNavigation(
                       selected: _selectedView,
                       onSelected: (value) {
                         if (value == _selectedView) return;
                         _ForecastDefinition.dismissOpen();
+                        if (_historicalEvaluationMode) {
+                          setState(() => _selectedView = value);
+                          return;
+                        }
                         if (value != _ForecastingView.overview) {
                           _stopRestockCoveragePolling();
                         } else {
@@ -2021,7 +2094,10 @@ class _ForecastingPageState extends State<ForecastingPage> {
                       },
                     ),
                     const SizedBox(height: 24),
-                    _buildSelectedView(),
+                    if (_historicalEvaluationMode)
+                      _buildHistoricalEvaluationView()
+                    else
+                      _buildSelectedView(),
                   ],
                 ),
               ),
@@ -2046,6 +2122,13 @@ class _ForecastingPageState extends State<ForecastingPage> {
   };
 
   Widget _buildHeaderRefreshControl() {
+    if (_historicalEvaluationMode) {
+      return IconButton(
+        tooltip: 'Refresh frozen historical evaluation',
+        onPressed: () => setState(() => _historicalRefresh++),
+        icon: const Icon(LucideIcons.refreshCw, size: 18, color: _forecastAccent),
+      );
+    }
     final VoidCallback? refresh = switch (_selectedView) {
       _ForecastingView.overview => _overviewLoading ? null :
         () => unawaited(_refreshOverviewReads()),
@@ -2082,6 +2165,26 @@ class _ForecastingPageState extends State<ForecastingPage> {
       return 'Forecast coverage information appears when saved results load. Totals cover only the selected products on this page, not the entire store. Charts retain original saved forecast dates.';
     }
     return '${page.items.any((item) => item.status == 'stale') ? 'Some saved forecasts are stale.' : page.items.every((item) => item.status == 'completed') && page.items.isNotEmpty ? 'All displayed forecasts are current.' : 'Some forecasts are missing, unavailable, or pending.'} Totals cover only the selected products on this page, not the entire store. Charts retain original saved forecast dates.';
+  }
+
+  Widget _buildHistoricalEvaluationView() {
+    final api = _api();
+    final digest = _currentSessionDigest();
+    final location = widget.controller.activeLocationId;
+    if (api is! FrozenReceiptEvaluationService || digest == null || location == null || !widget.isActive) {
+      return const Text('Historical evaluation requires an active Admin session.');
+    }
+    return _FrozenReceiptEvaluationPanel(
+      key: ValueKey('frozen-$location-$digest-$_historicalRefresh'),
+      api: api as FrozenReceiptEvaluationService,
+      jobsApi: api as ForecastingApiService,
+      locationId: location,
+      products: _items.where((item) => item.locationId == null || item.locationId == location).toList(growable: false),
+      sessionToken: widget.controller.currentSessionToken,
+      view: _selectedView,
+      onViewAccuracy: () => setState(() => _selectedView = _ForecastingView.tracking),
+      onViewProduct: () => setState(() => _selectedView = _ForecastingView.product),
+    );
   }
 
   Future<void> _showHistoricalSimulation() async {
@@ -5231,6 +5334,323 @@ class _SnapshotRoleCard extends StatelessWidget {
   }
 }
 
+// Read-only presentation adapter. All demand values come from the frozen API.
+// No operational analysis, stock reads, or restock submissions originate here.
+class _FrozenReceiptEvaluationPanel extends StatefulWidget {
+  const _FrozenReceiptEvaluationPanel({super.key, required this.api,
+    required this.jobsApi, required this.locationId, required this.products,
+    required this.sessionToken, required this.view, required this.onViewAccuracy, required this.onViewProduct});
+  final FrozenReceiptEvaluationService api;
+  final ForecastingApiService jobsApi;
+  final String locationId;
+  final List<InventoryItem> products;
+  final String sessionToken;
+  final _ForecastingView view;
+  final VoidCallback onViewAccuracy;
+  final VoidCallback onViewProduct;
+  @override
+  State<_FrozenReceiptEvaluationPanel> createState() => _FrozenReceiptEvaluationPanelState();
+}
+
+class _FrozenReceiptEvaluationPanelState extends State<_FrozenReceiptEvaluationPanel> {
+  static const _models = {'mean28', 'lightgbm', 'blend', 'seasonal_experimental'};
+  String _model = 'blend';
+  String? _scope;
+  String? _product;
+  ForecastWindow _window = ForecastWindow.next28Days;
+  _TrackingSection _trackingSection = _TrackingSection.accuracy;
+  Map<String, dynamic>? _data;
+  String? _error;
+  bool _busy = false;
+  late final ForecastingApiService _cutoffJobs = _HistoricalCutoffJobsApi(widget.jobsApi);
+  @override
+  void initState() { super.initState(); _load(); }
+  Future<void> _load() async {
+    if (_busy) return;
+    setState(() { _busy = true; _error = null; _data = null; });
+    try {
+      final value = await widget.api.loadFrozenReceiptEvaluation(sessionToken: widget.sessionToken);
+      final records = (value['records'] as List).map((r) => Map<String, dynamic>.from(r as Map)).toList();
+      if (value['run_key'] != 'receipt-backtest-2026-10-27' ||
+          value['prediction_sha256'] != 'e0d6373f0e424a310db11c97df5621557dced2bc53e4bd6dbccb4c57d9e050f0' ||
+          records.length != 416) throw const FormatException('Frozen run mismatch');
+      final ids = <String>{};
+      final pairs = <String>{};
+      for (final row in records) {
+        final id = row['product_id'].toString();
+        final model = row['model'].toString();
+        final points = _monitoringDailyPoints(row, 'points');
+        ids.add(id);
+        if (!_models.contains(model) || !pairs.add('$id|$model') || points.length != 28 ||
+            (row['unit']?.toString().trim().isEmpty ?? true) ||
+            DateTime.tryParse(row['generated_at']?.toString() ?? '') == null) {
+          throw const FormatException('Invalid frozen record');
+        }
+        for (var i = 0; i < 28; i++) {
+          if (points[i].date != DateTime.utc(2026, 10, 27).add(Duration(days: i))) {
+            throw const FormatException('Invalid frozen date');
+          }
+        }
+      }
+      if (ids.length != 104) throw const FormatException('Frozen product scope mismatch');
+      if (mounted) setState(() => _data = value);
+    } catch (e) {
+      if (mounted) setState(() => _error = e is ForecastApiException ? e.message : 'Frozen evaluation unavailable or invalid.');
+    } finally { if (mounted) setState(() => _busy = false); }
+  }
+  List<Map<String, dynamic>> get _records => ((_data?['records'] as List?) ?? [])
+    .whereType<Map>().map((r) => Map<String, dynamic>.from(r)).toList();
+  Widget _method() => _ForecastMethodMenu(
+    selectedModel: _model == 'blend' ? 'calibrated_blend' : _model,
+    enabled: !_busy,
+    footerText: 'Frozen historical predictions only; operational restocking is disabled.',
+    onSelected: (value) => setState(() => _model = value == 'calibrated_blend' ? 'blend' : value),
+  );
+  void _chooseProduct(String id) => setState(() => _product = id);
+  void _windowChanged(ForecastWindow value) => setState(() => _window = value);
+  void _accuracy() {
+    setState(() => _trackingSection = _TrackingSection.accuracy);
+    widget.onViewAccuracy();
+  }
+  String _category(String id) => widget.products.where((p) => p.id == id)
+      .map((p) => p.category).firstOrNull ?? 'Uncategorized';
+  ForecastSnapshotItem _snapshot(Map<String, dynamic> row) {
+    final id = row['product_id'].toString();
+    final points = _monitoringDailyPoints(row, 'points');
+    return ForecastSnapshotItem(status: 'completed', product: {
+      'product_id': id, 'location_id': widget.locationId,
+      'name': row['name'], 'sku': row['sku'], 'unit': row['unit'], 'category': _category(id),
+    }, job: {'status': row['job_status']}, snapshot: {
+      'created_at': row['generated_at'], 'result_id': row['result_id'],
+      'summary': {
+        'daily': [for (final point in points) {'date': point.date.toIso8601String().substring(0, 10), 'quantity': point.quantity}],
+        'first_day_demand': points.first.quantity,
+        'next_7_day_demand': points.take(7).fold<double>(0, (a, p) => a + p.quantity),
+        'next_28_day_demand': points.fold<double>(0, (a, p) => a + p.quantity),
+      },
+    });
+  }
+  ForecastAnalysis _analysis(Map<String, dynamic> row, Map<String, dynamic> baseline) {
+    final points = _monitoringDailyPoints(row, 'points');
+    final unit = row['unit'].toString();
+    final reason = row['fallback_reason']?.toString();
+    final actual = row['actual_model'].toString();
+    const stockWarning = 'Full historical replenishment policy is not evaluated: supplier, reservation and restock-cycle evidence is unavailable.';
+    PreliminaryRestockingInsight historicalInsight(Map<String, dynamic> source) {
+      final evidence = _historicalStock(source);
+      final stock = double.tryParse('${evidence?['stock_at_cutoff']}');
+      final suggested = double.tryParse('${evidence?['suggested_restock']}');
+      final predicted = double.tryParse('${evidence?['predicted_demand']}');
+      final valid = evidence?['eligible'] == true && stock != null && stock.isFinite && stock >= 0 &&
+          suggested != null && suggested.isFinite && suggested >= 0 && predicted != null && predicted.isFinite && predicted >= 0;
+      return PreliminaryRestockingInsight(
+        status: valid ? 'available' : 'unavailable', planningHorizonDays: 28, inventoryUnit: unit,
+        formula: 'max(0, ceiling(predicted demand - reconstructed inventory))',
+        forecastModel: source['actual_model'].toString(), forecastVersion: '1',
+        usesExperimentalSeasonalForecast: false,
+        assumptions: const ['Opening stock less recorded receipt sales; assumes no unrecorded movements.'],
+        limitations: valid ? const ['Reconstructed stock, not a verified physical count. Cold-start guidance only; no supplier-policy or restock-cycle calculation.']
+            : const ['Historical stock could not be reconciled. No quantity is calculated.'],
+        requiresOwnerReview: true, incomingAndBackordersTreatedAsZero: false,
+        reliabilityCode: valid ? 'provisional' : 'unavailable',
+        availableInventory: valid ? stock : null, suggestedRestockQuantity: valid ? suggested : null,
+        predictedDemand: predicted ?? _monitoringDailyPoints(source, 'points').fold<double>(0, (a, p) => a + p.quantity),
+      );
+    }
+    return ForecastAnalysis(schemaVersion: 'frozen-receipt-evaluation-v1',
+      dataAdapter: 'frozen_receipt_evaluation', synthetic: false, authorizedLocationId: widget.locationId,
+      product: ForecastProductSummary(productId: row['product_id'].toString(), locationId: widget.locationId,
+        name: row['name'].toString(), unit: unit, sku: row['sku']?.toString()),
+      forecast: ForecastSummary(requestedModel: _model, model: actual, version: '1',
+        provenance: 'reconstructed_receipts', generatedAt: DateTime.parse(row['generated_at'].toString()),
+        sourceDataAsOf: DateTime.parse('2026-10-27T00:00:00+08:00'),
+        periodStart: '2026-10-27', periodEnd: '2026-11-23', horizonDays: 28, unit: unit,
+        totalQuantity: points.fold<double>(0, (a, p) => a + p.quantity), daily: points,
+        isColdStart: true, zeroIsUnknownDemand: false, coldStartReason: 'insufficient_history',
+        warnings: ['Only October 13–26 recorded receipts; stock availability is unknown.',
+          if (reason != null) 'Actual forecast producer: $actual; fallback: $reason.'],
+        isExperimental: false, experimentalFallbackReason: reason),
+      preliminaryRestockingInsight: historicalInsight(baseline),
+      selectedModelPreliminaryInsight: historicalInsight(row),
+      recommendation: const RecommendationSummary(status: 'unavailable', policyType: 'not_evaluated',
+        policyVersion: 'not_evaluated', policyMessage: stockWarning, humanApprovalRequired: true,
+        approvedPurchaseDecision: false, purchaseOrderCreated: false, warnings: [stockWarning], explanations: []),
+      actualSales: const [], actualSalesError: 'Actual sales pending verified coverage.');
+  }
+  Widget _picker(List<Map<String, dynamic>> rows, String id, {bool tracking = false}) {
+    final ids = rows.map((r) => r['product_id'].toString()).toSet();
+    final catalog = widget.products.where((item) => ids.contains(item.id)).toList();
+    if (catalog.length == ids.length) {
+      return tracking ? _TrackingProductScopeMenu(items: catalog, selectedProductId: id,
+        enabled: true, onSelected: _chooseProduct) : _ProductPickerMenu(items: catalog,
+        selectedProductId: id, enabled: true, onSelected: _chooseProduct);
+    }
+    // A later catalog edit must not remove a frozen product from selection.
+    return DropdownButton<String>(isExpanded: true, value: id,
+      items: [for (final row in rows) DropdownMenuItem(value: row['product_id'].toString(),
+        child: Text(row['name'].toString(), overflow: TextOverflow.ellipsis))],
+      onChanged: (v) { if (v != null) _chooseProduct(v); });
+  }
+  Map<String, dynamic>? _historicalStock(Map<String, dynamic> row) {
+    final evidence = _data?['historical_preliminary_v1'];
+    if (evidence is! Map || evidence['prediction_sha256'] != _data?['prediction_sha256'] ||
+        evidence['cutoff'] != '2026-10-27' || evidence['records'] is! Map) return null;
+    final value = (evidence['records'] as Map)[row['result_id']?.toString()];
+    if (value is! Map || value['product_id'] != row['product_id'] || value['unit'] != row['unit'] || value['model'] != row['model']) return null;
+    return Map<String, dynamic>.from(value);
+  }
+  StoreRestockPage? _historicalReviewPage() {
+    final baseline = _records.where((r) => r['model'] == 'lightgbm').toList();
+    if (baseline.length != 104 || baseline.any((r) => _historicalStock(r) == null)) return null;
+    final items = <ReplenishmentPriority>[];
+    var unavailable = 0;
+    for (final row in baseline) {
+      final e = _historicalStock(row)!;
+      final qty = double.tryParse('${e['suggested_restock']}');
+      if (e['eligible'] != true || qty == null || !qty.isFinite || qty < 0) { unavailable++; continue; }
+      if (qty > 0) items.add(ReplenishmentPriority(productId: row['product_id'].toString(),
+        productName: row['name'].toString(), sku: row['sku']?.toString() ?? '',
+        category: _category(row['product_id'].toString()), status: 'needs_review',
+        inventoryUnit: row['unit'].toString(), suggestedQuantity: qty));
+    }
+    // Do not rank unlike inventory units by raw numeric quantities.
+    items.sort((a,b) => a.productName.toLowerCase().compareTo(b.productName.toLowerCase()));
+    return StoreRestockPage(view: 'actionable', page: 1, pageCount: 1,
+      totalProducts: baseline.length, totalCount: items.length, currentCount: baseline.length - unavailable,
+      activeCount: baseline.length, missingCount: 0, staleCount: 0, unavailableCount: unavailable,
+      items: items, unavailableItems: const []);
+  }
+  Widget _overview(List<Map<String, dynamic>> rows) {
+    final items = rows.map(_snapshot).toList(growable: false);
+    final page = ForecastSnapshotPage(page: 1, pageSize: items.length, totalCount: items.length,
+      pageCount: 1, items: items);
+    final reviewPage = _historicalReviewPage();
+    return ForecastOverviewDashboard(snapshot: _savedPortfolio(page), savedPage: page,
+      historicalReadOnly: true, selectedModel: _model, restockPage: reviewPage,
+      restockError: reviewPage == null ? 'Reconstructed historical inventory has not been loaded.' : null,
+      onShowRestockPriorities: reviewPage == null ? null : () => showDialog<void>(context: context,
+        builder: (dialogContext) => AlertDialog(title: const Text('Historical preliminary shortfalls'),
+          content: SizedBox(width: 650, height: 440, child: ListView(children: [
+            const Text('LightGBM selection (Mean28 fallback). Reconstructed inventory; review only, not operational orders.'),
+            for (final item in reviewPage.items) ListTile(title: Text(item.productName),
+              subtitle: Text('Preliminary shortfall: ${_quantity(item.suggestedQuantity ?? 0)} ${item.inventoryUnit}'),
+              onTap: () { Navigator.of(dialogContext).pop(); _chooseProduct(item.productId); widget.onViewProduct(); }),
+          ])), actions: [TextButton(onPressed: () => Navigator.of(dialogContext).pop(), child: const Text('Close'))])),
+      selectedScopeKey: _scope, onScopeChanged: (v) => setState(() => _scope = v),
+      controls: _method(), selectedWindow: _window, onWindowChanged: _windowChanged,
+      onViewForecastAccuracy: _accuracy,
+      onSelectProduct: (id) { _chooseProduct(id); widget.onViewProduct(); });
+  }
+  Widget _productView(List<Map<String, dynamic>> rows, Map<String, dynamic> row) {
+    final id = row['product_id'].toString();
+    final baseline = _records.firstWhere((r) => r['product_id'] == id && r['model'] == 'lightgbm');
+    final analysis = _analysis(row, baseline);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Expanded(child: _picker(rows, id)), const SizedBox(width: 12),
+        if (MediaQuery.sizeOf(context).width >= 640) ...[
+          Padding(padding: const EdgeInsets.only(top: 10), child: Text('${rows.indexOf(row) + 1} of ${rows.length}',
+            style: const TextStyle(fontSize: 12, color: _forecastMuted))), const SizedBox(width: 8),
+        ],
+        _ProductStepButton(tooltip: 'Previous product', icon: LucideIcons.chevronLeft,
+          onPressed: () { final i = rows.indexOf(row); if (i > 0) _chooseProduct(rows[i - 1]['product_id'].toString()); }),
+        const SizedBox(width: 6),
+        _ProductStepButton(tooltip: 'Next product', icon: LucideIcons.chevronRight,
+          onPressed: () { final i = rows.indexOf(row); if (i + 1 < rows.length) _chooseProduct(rows[i + 1]['product_id'].toString()); }),
+        const SizedBox(width: 6),
+        PopupMenuButton<String>(tooltip: 'Restocking inputs unavailable in historical mode', enabled: false,
+          icon: const Icon(LucideIcons.ellipsis, size: 18, color: _forecastMuted),
+          itemBuilder: (_) => const [PopupMenuItem(value: 'inputs', child: Text('Restocking inputs'))]),
+      ]),
+      const SizedBox(height: 4),
+      Wrap(spacing: 8, runSpacing: 4, children: [
+        Text(_category(id), style: const TextStyle(fontSize: 14, color: _forecastMuted)),
+        const Text('·', style: TextStyle(color: _forecastFaint)),
+        Text(row['sku']?.toString() ?? '', style: const TextStyle(fontSize: 14, color: _forecastMuted)),
+        const Text('·', style: TextStyle(color: _forecastFaint)),
+        Text('Sold in ${row['unit']}', style: const TextStyle(fontSize: 14, color: _forecastMuted)),
+      ]),
+      const SizedBox(height: 12),
+      Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        _method(), const Text('Frozen forecast'),
+        OutlinedButton.icon(onPressed: null, icon: const Icon(LucideIcons.refreshCw, size: 16), label: const Text('Prepare forecast')),
+      ]),
+      const SizedBox(height: 24),
+      ForecastAnalysisPanel(analysis: analysis, selectedWindow: _window,
+        onWindowChanged: _windowChanged, onViewForecastAccuracy: _accuracy),
+    ]);
+  }
+  Widget _tracking(List<Map<String, dynamic>> rows, String id) {
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      _TrackingSectionSelector(value: _trackingSection, onChanged: (v) => setState(() => _trackingSection = v)),
+      const SizedBox(height: 16),
+      if (_trackingSection == _TrackingSection.records) ...[
+        _TrackingRestockRecords(hasProductSelection: true, productScope: _picker(rows, id, tracking: true),
+          items: const [], loading: false, error: 'Historical restock records are not evaluated in this demand-only backtest.',
+          onReconcile: (_) {}, mutatingRecommendationId: null),
+        const SizedBox(height: 12), const _TrackingRestockTransparency(),
+      ] else ...[
+        Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: Colors.white,
+          border: Border.all(color: _trackingLine), borderRadius: BorderRadius.circular(12)),
+          child: Align(alignment: Alignment.centerLeft, child: SizedBox(width: 280,
+            child: _picker(rows, id, tracking: true)))),
+        const SizedBox(height: 16),
+        const _TrackingForecastAccuracy(report: null, loading: false,
+          error: 'Pending verified actual sales coverage. WAPE and Bias are unavailable; missing receipts are not zero sales.'),
+      ],
+    ]);
+  }
+  @override
+  Widget build(BuildContext context) {
+    if (_busy) return const SizedBox(height: 360, child: Center(child: CircularProgressIndicator()));
+    if (_error != null) return _MessageCard(icon: LucideIcons.cloudOff,
+      title: 'Historical evaluation unavailable', message: _error!, actionLabel: 'Try again', onAction: _load);
+    if (_data == null) return const SizedBox.shrink();
+    final rows = _records.where((r) => r['model'] == _model).toList();
+    if (rows.isEmpty) return const Text('No frozen model records.');
+    final row = rows.firstWhere((r) => r['product_id'] == _product, orElse: () => rows.first);
+    final fallback = rows.where((r) => r['fallback_reason'] != null).length;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Text('Historical Backtest · Oct 27–Nov 23, 2026 · 104 products · 416 frozen results · Read-only',
+        style: const TextStyle(fontSize: 12, color: _forecastMuted)),
+      Text('Generated November 29 using recorded October 13–26 receipts. '
+        '${fallback > 0 ? "$fallback of 104 selected-model results used Mean28 fallback. " : "Mean28 baseline. "}'
+        'Category labels use the current catalog; stock is reconstructed from opening balances and recorded sales, not verified physical stock.',
+        style: const TextStyle(fontSize: 12, color: _forecastMuted)),
+      const SizedBox(height: 4),
+      Align(alignment: Alignment.centerLeft, child: _ForecastDefinition(label: 'Frozen evaluation evidence',
+        definition: 'Training SHA-256: ${_data!['training_sha256']}\nPrediction SHA-256: ${_data!['prediction_sha256']}\nFrozen at: ${_data!['frozen_at']} · 16 products excluded.')),
+      const SizedBox(height: 12),
+      switch (widget.view) {
+        _ForecastingView.overview => _overview(rows),
+        _ForecastingView.product => _productView(rows, row),
+        _ForecastingView.tracking => _tracking(rows, row['product_id'].toString()),
+        _ForecastingView.jobs => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const Text('All jobs for the October 27 cutoff (including excluded or superseded attempts). Request and completion dates are actual execution dates.',
+            style: TextStyle(fontSize: 12, color: _forecastMuted)),
+          const SizedBox(height: 12),
+          ForecastJobsView(key: const ValueKey('historical-cutoff-jobs'),
+            api: _cutoffJobs, sessionToken: widget.sessionToken, active: true),
+        ]),
+      },
+    ]);
+  }
+}
+
+// Only the read-only job-list method is exposed. The server enforces Admin/location scope.
+class _HistoricalCutoffJobsApi implements ForecastingApiService {
+  const _HistoricalCutoffJobsApi(this.delegate);
+  final ForecastingApiService delegate;
+  @override
+  Future<ForecastJobsPage> loadForecastJobs({required String sessionToken, required int page,
+    required int pageSize, required bool latestOnly, String? search, String? model,
+    String? status, String? fromDate, String? toDate}) => delegate.loadForecastJobs(
+      sessionToken: sessionToken, page: page, pageSize: pageSize, latestOnly: latestOnly,
+      search: search, model: model, status: status, fromDate: '2026-10-27', toDate: '2026-10-27');
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnsupportedError('Historical mode is read-only');
+}
+
 class _HistoricalSimulationDialog extends StatefulWidget {
   const _HistoricalSimulationDialog({required this.products, required this.api, required this.sessionToken});
   final List<InventoryItem> products;
@@ -5301,6 +5721,7 @@ class ForecastOverviewDashboard extends StatelessWidget {
     required this.snapshot,
     required this.selectedWindow,
     required this.onWindowChanged,
+    this.historicalReadOnly = false,
     this.restockPage,
     this.restockLoading = false,
     this.restockError,
@@ -5328,6 +5749,7 @@ class ForecastOverviewDashboard extends StatelessWidget {
   });
 
   final PortfolioForecastSnapshot? snapshot;
+  final bool historicalReadOnly;
   final StoreRestockPage? restockPage;
   final bool restockLoading;
   final String? restockError;
@@ -5409,6 +5831,7 @@ class ForecastOverviewDashboard extends StatelessWidget {
                 '${requestWarnings.length} product forecast(s) were unavailable. Totals include successful responses only.',
           ),
         _StoreOutlookCard(
+          historicalReadOnly: historicalReadOnly,
           analyses: analyses,
           savedPage: savedPage,
           monitoringCycles: monitoringCycles,
@@ -5432,6 +5855,7 @@ class ForecastOverviewDashboard extends StatelessWidget {
             final selectedScope = availableScopes.where((scope) =>
                 scope.key == selectedScopeKey).firstOrNull ?? availableScopes.firstOrNull;
             final priorities = _PlanningPriorityCard(
+                    historicalReadOnly: historicalReadOnly,
                     restockPage: savedPage == null ? null : restockPage,
                     loading: savedPage != null && restockLoading,
                     error: savedPage == null ? null : restockError,
@@ -5452,7 +5876,7 @@ class ForecastOverviewDashboard extends StatelessWidget {
                 _CategoryOutlookCard(snapshot: value, window: selectedWindow),
                 const SizedBox(height: 16),
                 // FORECAST_OVERVIEW_DEMO: demo-only placeholder; live card is kept.
-                if (_forecastOverviewDemoEnabled)
+                if (_forecastOverviewDemoEnabled && !historicalReadOnly)
                   const _DemoSalesHistoryCoverageCard()
                 else
                   _CompactSalesEvidenceCard(
@@ -5483,6 +5907,7 @@ class ForecastOverviewDashboard extends StatelessWidget {
 
 class _StoreOutlookCard extends StatelessWidget {
   const _StoreOutlookCard({
+    this.historicalReadOnly = false,
     required this.analyses,
     required this.products,
     required this.selectedWindow,
@@ -5498,6 +5923,7 @@ class _StoreOutlookCard extends StatelessWidget {
     this.onViewForecastAccuracy,
   });
 
+  final bool historicalReadOnly;
   final Map<String, ForecastAnalysis> analyses;
   final List<InventoryItem> products;
   final ForecastWindow selectedWindow;
@@ -5678,7 +6104,7 @@ class _StoreOutlookCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Operational expected demand${savedPage == null ? '' : ' on this page'} · ${selectedWindow == ForecastWindow.next7Days ? 'Short-term (7 days)' : 'Planning (28 days)'}',
+                    '${historicalReadOnly ? 'Historical expected demand' : 'Operational expected demand${savedPage == null ? '' : ' on this page'}'} · ${selectedWindow == ForecastWindow.next7Days ? 'Short-term (7 days)' : 'Planning (28 days)'}',
                     style: const TextStyle(fontSize: 13, color: _forecastMuted),
                   ),
                   const SizedBox(height: 4),
@@ -5751,15 +6177,15 @@ class _StoreOutlookCard extends StatelessWidget {
             const Center(child: CircularProgressIndicator()),
           _OverviewForecastChart(
             key: const Key('forecast-primary-demand-chart'),
-            forecastPoints: monitoredForecastPoints,
-            actualPoints: monitoredActualPoints,
+            forecastPoints: historicalReadOnly ? points : monitoredForecastPoints,
+            actualPoints: historicalReadOnly ? const [] : monitoredActualPoints,
             showMonitoringMetrics: true,
             unit: selected?.unit,
             includesSimulation: includesSimulation,
             onViewForecastAccuracy: onViewForecastAccuracy,
             today: monitored.isEmpty ? null : DateTime.tryParse(
               monitored.first['as_of_business_date']?.toString() ?? ''),
-            emptyMessage: selected == null
+            emptyMessage: historicalReadOnly ? 'No frozen forecast for this scope.' : selected == null
                 ? 'No compatible monitoring scope is available.'
                 : 'No matching saved 28-day monitoring cycle is available for this scope.',
           ),
@@ -6683,6 +7109,8 @@ class _OverviewForecastChart extends StatefulWidget {
     this.onViewForecastAccuracy,
     this.today,
     this.showMonitoringMetrics = false,
+    this.completedBenchmark = false,
+    this.actualLabel = 'Actual sales',
   });
 
   final List<ForecastDailyPoint> forecastPoints;
@@ -6693,6 +7121,8 @@ class _OverviewForecastChart extends StatefulWidget {
   final VoidCallback? onViewForecastAccuracy;
   final DateTime? today;
   final bool showMonitoringMetrics;
+  final bool completedBenchmark;
+  final String actualLabel;
 
   @override
   State<_OverviewForecastChart> createState() => _OverviewForecastChartState();
@@ -6797,7 +7227,7 @@ class _OverviewForecastChartState extends State<_OverviewForecastChart> {
               child: CustomPaint(
                 painter: _OverviewDemandChartPainter(actualPoints: actualPoints,
                     forecastPoints: forecastPoints, inspectedDate: inspected,
-                    unit: unit, today: widget.today ?? _manilaToday()),
+                    unit: unit, today: widget.today ?? _manilaToday(), actualLabel: widget.actualLabel),
                 size: const Size(double.infinity, 252),
               ),
             ),
@@ -6805,7 +7235,7 @@ class _OverviewForecastChartState extends State<_OverviewForecastChart> {
         )),
         if (inspected != null)
           Semantics(liveRegion: true, label:
-            '${_shortForecastDate(inspected)}. Observation ${actual == null ? 'unavailable' : inspected == today ? 'partial day' : 'completed day'}. Actual sales ${actual == null ? 'unavailable' : '$actual ${unit ?? ''}'}. Forecasted ${predicted == null ? 'unavailable' : '$predicted ${unit ?? ''}'}. Actual minus predicted ${difference == null ? 'unavailable' : '$difference ${unit ?? ''}'}. Daily percent error ${percent == null ? 'unavailable' : '$percent percent'}.',
+            '${_shortForecastDate(inspected)}. Observation ${actual == null ? 'unavailable' : inspected == today ? 'partial day' : 'completed day'}. ${widget.actualLabel} ${actual == null ? 'unavailable' : '$actual ${unit ?? ''}'}. Forecasted ${predicted == null ? 'unavailable' : '$predicted ${unit ?? ''}'}. Actual minus predicted ${difference == null ? 'unavailable' : '$difference ${unit ?? ''}'}. Daily percent error ${percent == null ? 'unavailable' : '$percent percent'}.',
             child: const SizedBox.shrink()),
         if (boundary)
           Padding(padding: const EdgeInsets.only(top: 6), child: Text(
@@ -6815,8 +7245,8 @@ class _OverviewForecastChartState extends State<_OverviewForecastChart> {
             style: const TextStyle(fontSize: 11, color: _forecastMuted),
           )),
         if (!boundary && actualPoints.isNotEmpty && forecastPoints.isNotEmpty)
-          const Padding(padding: EdgeInsets.only(top: 6), child: Text(
-            'Recorded daily sales are observations, not a completed forecast accuracy evaluation.',
+          Padding(padding: const EdgeInsets.only(top: 6), child: Text(
+            widget.completedBenchmark ? 'Completed historical benchmark: forecast compared with held-out ${widget.actualLabel.toLowerCase()}.' : 'Recorded daily sales are observations, not a completed forecast accuracy evaluation.',
             style: TextStyle(fontSize: 11, color: _forecastMuted),
           )),
         if (widget.showMonitoringMetrics) ...[
@@ -6841,8 +7271,8 @@ class _OverviewForecastChartState extends State<_OverviewForecastChart> {
             _ChartLegendItem(
               color: Colors.black,
               label: actualPoints.isEmpty
-                  ? 'Actual sales unavailable'
-                  : 'Actual sales',
+                  ? '${widget.actualLabel} unavailable'
+                  : widget.actualLabel,
               muted: actualPoints.isEmpty,
             ),
             _ChartLegendItem(
@@ -6989,6 +7419,7 @@ class _OverviewDemandChartPainter extends CustomPainter {
     this.inspectedDate,
     this.unit,
     this.today,
+    this.actualLabel = 'Actual sales',
   });
 
   final List<ForecastDailyPoint> actualPoints;
@@ -6996,6 +7427,7 @@ class _OverviewDemandChartPainter extends CustomPainter {
   final DateTime? inspectedDate;
   final String? unit;
   final DateTime? today;
+  final String actualLabel;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -7197,7 +7629,7 @@ class _OverviewDemandChartPainter extends CustomPainter {
         textDirection: TextDirection.ltr,
       )..layout(maxWidth: contentWidth);
       final rows = <(String, String, bool)>[
-        ('Actual sales', value(actual), false),
+        (actualLabel, value(actual), false),
         ('Forecasted', value(predicted), false),
         ('Difference', delta == null ? 'Unavailable' :
           '${delta > 0 ? '+' : ''}${_quantity(delta)} ${unit ?? ''}'.trim(), true),
@@ -7251,7 +7683,7 @@ class _OverviewDemandChartPainter extends CustomPainter {
       oldDelegate.actualPoints != actualPoints ||
       oldDelegate.forecastPoints != forecastPoints ||
       oldDelegate.inspectedDate != inspectedDate ||
-      oldDelegate.today != today;
+      oldDelegate.today != today || oldDelegate.actualLabel != actualLabel;
 }
 
 String _shortForecastDate(DateTime date) {
@@ -8495,6 +8927,7 @@ class _DemoCoverageBullet extends StatelessWidget {
 
 class _PlanningPriorityCard extends StatelessWidget {
   const _PlanningPriorityCard({
+    this.historicalReadOnly = false,
     this.unavailable = false,
     this.priorities = const <ReplenishmentPriority>[],
     this.onSelectProduct,
@@ -8506,6 +8939,7 @@ class _PlanningPriorityCard extends StatelessWidget {
     this.scopeLabel = 'Entire store',
   });
 
+  final bool historicalReadOnly;
   final bool unavailable;
   final StoreRestockPage? restockPage;
   final bool loading;
@@ -8547,7 +8981,7 @@ class _PlanningPriorityCard extends StatelessWidget {
                 style: TextStyle(fontSize: 11, color: _forecastMuted))),
           if (restockPage case final page?)
             Padding(padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
-              child: Text('Provisional LightGBM Restock Guidance · $scopeLabel · ${page.totalProducts} products evaluated · ${page.totalCount} need action'
+              child: Text('${historicalReadOnly ? 'Historical preliminary shortfalls (LightGBM selection, Mean28 fallback) · Entire frozen scope' : 'Provisional LightGBM Restock Guidance · $scopeLabel'} · ${page.totalProducts} products evaluated · ${page.totalCount} ${historicalReadOnly ? 'need review' : 'need action'}'
                   '${page.missingCount > 0 ? ' · ${page.missingCount} missing' : ''}'
                   '${page.staleCount > 0 ? ' · ${page.staleCount} stale' : ''}'
                   '${page.unavailableCount > 0 ? ' · ${page.unavailableCount} unavailable' : ''}',
@@ -8560,8 +8994,8 @@ class _PlanningPriorityCard extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(24, 4, 24, 24),
               child: Text(
                 unavailable
-                    ? 'Store-wide recommendations are unavailable. Refresh to check again.'
-                    : 'No actionable recommendations among current available forecasts.',
+                    ? (historicalReadOnly ? 'Historical recommendations unavailable.' : 'Store-wide recommendations are unavailable. Refresh to check again.')
+                    : (historicalReadOnly ? 'No preliminary shortfalls among eligible historical products.' : 'No actionable recommendations among current available forecasts.'),
                 style: const TextStyle(color: _forecastMuted),
               ),
             )
@@ -8602,7 +9036,7 @@ class _PlanningPriorityCard extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5)),
                   child: Text('Show all ($actionCount)',
                     style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                ), TextButton(onPressed: loading ? null : onShowGuide,
+                ), if (!historicalReadOnly) TextButton(onPressed: loading ? null : onShowGuide,
                   style: TextButton.styleFrom(foregroundColor: _forecastAccentDark,
                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5)),
                   child: const Text('Restocking Guide', style: TextStyle(
@@ -9031,6 +9465,7 @@ class _ForecastCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _ProductPeriodStrip(
+            showFrozenEstimates: analysis.dataAdapter == 'frozen_receipt_evaluation',
             forecast: forecast,
             selectedWindow: selectedWindow,
             onWindowChanged: onWindowChanged,
@@ -9119,11 +9554,13 @@ class _ForecastCard extends StatelessWidget {
 
 class _ProductPeriodStrip extends StatelessWidget {
   const _ProductPeriodStrip({
+    this.showFrozenEstimates = false,
     required this.forecast,
     required this.selectedWindow,
     required this.onWindowChanged,
   });
 
+  final bool showFrozenEstimates;
   final ForecastSummary forecast;
   final ForecastWindow selectedWindow;
   final ValueChanged<ForecastWindow>? onWindowChanged;
@@ -9150,9 +9587,9 @@ class _ProductPeriodStrip extends StatelessWidget {
                 : firstPoint == null
                 ? 'Next forecast day'
                 : _forecastDateLabel(firstPoint.date),
-            quantity: forecast.isColdStart ? null : forecast.quantityForDays(1),
+            quantity: forecast.isColdStart && !showFrozenEstimates ? null : forecast.quantityForDays(1),
             unit: forecast.unit,
-            note: forecast.isColdStart
+            note: forecast.isColdStart && !showFrozenEstimates
                 ? 'Demand unknown'
                 : firstPointIsToday
                 ? 'Estimated'
@@ -9162,7 +9599,7 @@ class _ProductPeriodStrip extends StatelessWidget {
             width: width,
             compact: compact,
             label: 'Short-term (7 days)',
-            quantity: forecast.isColdStart ? null : forecast.quantityForDays(7),
+            quantity: forecast.isColdStart && !showFrozenEstimates ? null : forecast.quantityForDays(7),
             unit: forecast.unit,
             selected: selectedWindow == ForecastWindow.next7Days,
             onTap: onWindowChanged == null
@@ -9173,7 +9610,7 @@ class _ProductPeriodStrip extends StatelessWidget {
             width: width,
             compact: compact,
             label: 'Planning (28 days)',
-            quantity: forecast.isColdStart
+            quantity: forecast.isColdStart && !showFrozenEstimates
                 ? null
                 : forecast.quantityForDays(28),
             unit: forecast.unit,
@@ -9308,7 +9745,7 @@ class _ForecastTechnicalDetails extends StatelessWidget {
           ),
           _Metric('Forecast provenance code', forecast.provenance),
           _Metric('Generated', _timestamp(forecast.generatedAt)),
-          _Metric('Source data as of', _timestamp(forecast.sourceDataAsOf)),
+          _Metric(analysis.dataAdapter == 'frozen_receipt_evaluation' ? 'Historical cutoff' : 'Source data as of', _timestamp(forecast.sourceDataAsOf)),
           if (forecast.isExperimental && forecast.seasonalContext != null) ...[
             const Divider(height: 28),
             const Align(
@@ -9366,6 +9803,7 @@ class _RecommendationCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final historical = analysis.dataAdapter == 'frozen_receipt_evaluation';
     final reference = analysis.preliminaryRestockingInsight;
     final selected = analysis.selectedModelPreliminaryInsight;
     final selectedModel = analysis.forecast.requestedModel;
@@ -9506,8 +9944,8 @@ class _RecommendationCard extends StatelessWidget {
                           : preliminary.limitations.isNotEmpty ? preliminary.limitations.join(' ')
                           : 'A valid supporting forecast and saleable inventory are required.')
                       : suggestion! > 0
-                      ? 'About ${_withUnit(predicted, preliminary.inventoryUnit)} are expected over ${preliminary.planningHorizonDays} days. Current saleable stock is ${_withUnit(saleable, preliminary.inventoryUnit)}.'
-                      : 'Current saleable stock should cover the expected ${preliminary.planningHorizonDays}-day demand.',
+                      ? 'About ${_withUnit(predicted, preliminary.inventoryUnit)} are expected over ${preliminary.planningHorizonDays} days. ${historical ? 'Reconstructed stock at cutoff' : 'Current saleable stock'} is ${_withUnit(saleable, preliminary.inventoryUnit)}.'
+                      : '${historical ? 'Reconstructed stock' : 'Current saleable stock'} should cover the expected ${preliminary.planningHorizonDays}-day demand.',
                   style: const TextStyle(
                     fontSize: 13,
                     color: _forecastBody,
@@ -9540,12 +9978,12 @@ class _RecommendationCard extends StatelessWidget {
           if (selectedModel != 'lightgbm' && selected != null &&
               !analysis.preliminaryComparisonEligible) ...[
             const SizedBox(height: 10),
-            const Text('The saved forecasts could not be aligned by date and unit, so a model difference is unavailable.',
+            Text(historical ? 'Independent model comparison is not evaluated for cold-start fallback forecasts.' : 'The saved forecasts could not be aligned by date and unit, so a model difference is unavailable.',
               style: TextStyle(fontSize: 12, color: _forecastMuted)),
           ],
           const SizedBox(height: 16),
           _RecommendationMetric(
-            'Saleable stock',
+            historical ? 'Reconstructed stock at cutoff' : 'Saleable stock',
             _withUnit(
               preliminary.availableInventory,
               preliminary.inventoryUnit,
@@ -9558,7 +9996,7 @@ class _RecommendationCard extends StatelessWidget {
             key: const Key('preliminary-predicted-demand'),
           ),
           _RecommendationMetric(
-            'Current stock lasts',
+            historical ? 'Historical stock lasts' : 'Current stock lasts',
             coverDays == null ? 'Unavailable' : 'About $coverDays days',
           ),
           const SizedBox(height: 14),
@@ -9567,7 +10005,7 @@ class _RecommendationCard extends StatelessWidget {
               fontWeight: FontWeight.w600, color: _forecastInk)),
           const SizedBox(height: 5),
           _RecommendationMetric('LightGBM expected demand, 28 days',
-            referenceUsable
+            (referenceUsable || historical)
               ? _withUnit(reference.predictedDemand, reference.inventoryUnit)
               : 'Unavailable'),
           _RecommendationMetric('LightGBM preliminary shortfall',
@@ -9581,7 +10019,7 @@ class _RecommendationCard extends StatelessWidget {
           const SizedBox(height: 10),
           Text(
             'Selected forecast producer: $producerLabel. '
-            'Uses the saved 28-day forecast and current saleable stock. Guidance only - nothing is ordered. '
+            '${historical ? 'Historical preliminary estimate using reconstructed stock where available. Nothing is ordered. ' : 'Uses the saved 28-day forecast and current saleable stock. Guidance only - nothing is ordered. '}'
             '${selectedEvidenceMissing ? 'Selected-model guidance is unavailable.' : preliminary.limitations.join(' ')}',
             style: const TextStyle(fontSize: 12, height: 1.45, color: _forecastMuted),
           ),
@@ -10253,6 +10691,15 @@ class _TrackingForecastAccuracyState extends State<_TrackingForecastAccuracy> {
   @override
   Widget build(BuildContext context) {
     final report = widget.report;
+    final verified = report?.verifiedPerformance;
+    if (verified != null) {
+      return _TrackingVerifiedAccuracy(
+        report: verified,
+        loading: widget.loading,
+        error: widget.error,
+        onRetry: widget.onRetry,
+      );
+    }
     Widget content;
     if (widget.loading && report == null) {
       content = const _TrackingAccuracyStateCard(
