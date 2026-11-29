@@ -298,6 +298,12 @@ class InventoryController {
   bool _rollingSalesRefreshQueued = false;
   Timer? _rollingSalesExpiryTimer;
 
+  /// Dead stock = an active item that still has stock but has not sold in
+  /// this window (same 60-day rule as Analytics > Dead stock watch).
+  static const Duration deadStockWindow = Duration(days: 60);
+  Set<String> _soldWithinDeadStockWindow = {};
+  bool _deadStockLoaded = false;
+
   String gcashQrUrl = '';
   String gcashAccountName = '';
   String gcashNumber = '';
@@ -713,18 +719,74 @@ class InventoryController {
         if (cancelledOrders.length < _rollingSalesPageSize) break;
         offset += _rollingSalesPageSize;
       }
+      final soldWithinDeadStockWindow = await _loadSoldWithinDeadStockWindow(
+        locId,
+        now,
+      );
       if (activeLocationId != locId) {
         _rollingSalesRefreshQueued = true;
         return;
       }
       _rollingSalesByProduct = sales;
       _cancelledCheckoutOperationIds = cancelledCheckoutOperationIds;
+      if (soldWithinDeadStockWindow != null) {
+        _soldWithinDeadStockWindow = soldWithinDeadStockWindow;
+        _deadStockLoaded = true;
+      }
       _scheduleRollingSalesExpiry();
       _publishInventorySnapshot();
     } catch (e) {
       AppLogger.error('Error loading rolling sales', error: e);
     }
   }
+
+  /// Product ids with at least one checkout in the last [deadStockWindow].
+  ///
+  /// transaction_history is not readable directly by the app (RLS), so this
+  /// uses each product's last sale from analytics_summary_v1 — the same
+  /// source as Analytics > Dead stock watch. Returns null when the read fails
+  /// (for example a non-admin session), so a failure never marks items dead.
+  Future<Set<String>?> _loadSoldWithinDeadStockWindow(
+    String locId,
+    DateTime nowUtc,
+  ) async {
+    try {
+      final periodEnd = nowUtc.add(const Duration(microseconds: 1));
+      final periodStart = nowUtc.subtract(const Duration(days: 1));
+      final summary = await loadAnalyticsSummary(
+        periodStart: periodStart,
+        periodEnd: periodEnd,
+        previousStart: periodStart.subtract(const Duration(days: 1)),
+        monthStart: periodStart,
+      );
+      final stock = summary['stock'];
+      if (stock is! Map) return null;
+      final cutoff = nowUtc.subtract(deadStockWindow);
+      final sold = <String>{};
+      stock.forEach((productId, value) {
+        final lastSale = value is Map
+            ? DateTime.tryParse(value['last_sale']?.toString() ?? '')
+            : null;
+        if (lastSale != null && !lastSale.toUtc().isBefore(cutoff)) {
+          sold.add(productId.toString());
+        }
+      });
+      return sold;
+    } catch (e) {
+      AppLogger.error('Error loading dead stock sales', error: e);
+      return null;
+    }
+  }
+
+  bool get deadStockLoaded => _deadStockLoaded;
+
+  /// True when the item is active, has stock on hand, and had no checkout in
+  /// the last [deadStockWindow] (or has never sold).
+  bool isDeadStock(InventoryItem item) =>
+      _deadStockLoaded &&
+      !isDisabled(item.id) &&
+      item.quantity > 0 &&
+      !_soldWithinDeadStockWindow.contains(item.id);
 
   void _scheduleRollingSalesExpiry() {
     _rollingSalesExpiryTimer?.cancel();
@@ -4385,6 +4447,8 @@ class InventoryController {
     _rollingSalesExpiryTimer?.cancel();
     _rollingSalesByProduct = <String, List<RollingSale>>{};
     _cancelledCheckoutOperationIds = <String>{};
+    _soldWithinDeadStockWindow = <String>{};
+    _deadStockLoaded = false;
     _inventorySnapshotLocationId = null;
     _inventorySnapshotLoaded = false;
     _publishInventorySnapshot();

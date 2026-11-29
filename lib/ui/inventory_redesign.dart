@@ -173,6 +173,8 @@ class _InventoryRedesignState extends State<InventoryRedesign> {
             return stock == StockStatus.critical;
           case 'out':
             return stock == StockStatus.out;
+          case 'dead':
+            return widget.controller.isDeadStock(item);
           default:
             return true;
         }
@@ -290,7 +292,12 @@ class _InventoryRedesignState extends State<InventoryRedesign> {
                                 ),
                               ),
                               _choicePill(
-                                "Dead stock  ${countForStatus('out')}",
+                                "Dead stock  ${countForStatus('dead')}",
+                                draftStatus == 'dead',
+                                () => updateDialog(() => draftStatus = 'dead'),
+                              ),
+                              _choicePill(
+                                "Out of stock  ${countForStatus('out')}",
                                 draftStatus == 'out',
                                 () => updateDialog(() => draftStatus = 'out'),
                               ),
@@ -493,6 +500,8 @@ class _InventoryRedesignState extends State<InventoryRedesign> {
         return status == StockStatus.critical;
       case 'out':
         return status == StockStatus.out;
+      case 'dead':
+        return widget.controller.isDeadStock(item);
       default:
         return true;
     }
@@ -710,6 +719,10 @@ class _InventoryRedesignState extends State<InventoryRedesign> {
                             LucideIcons.packageX,
                             const Color(0xFF756D67),
                             const Color(0xFFF1F5F9),
+                            onTap: () => setState(() {
+                              _stockFilter = 'out';
+                              _page = 0;
+                            }),
                           ),
                         ),
                         SizedBox(
@@ -1003,6 +1016,7 @@ class _InventoryRedesignState extends State<InventoryRedesign> {
       'out': active
           .where((i) => widget.controller.stockStatusFor(i) == StockStatus.out)
           .length,
+      'dead': active.where(widget.controller.isDeadStock).length,
     };
 
     return ColoredBox(
@@ -1067,7 +1081,9 @@ class _InventoryRedesignState extends State<InventoryRedesign> {
                       counts['critical']!,
                     ),
                     const SizedBox(width: 8),
-                    _inventoryStatusTab('Dead stock', 'out', counts['out']!),
+                    _inventoryStatusTab('Dead stock', 'dead', counts['dead']!),
+                    const SizedBox(width: 8),
+                    _inventoryStatusTab('Out of stock', 'out', counts['out']!),
                   ],
                 );
                 final searchAndCategory = Row(
@@ -1506,7 +1522,8 @@ class _InventoryRedesignState extends State<InventoryRedesign> {
       'ok': 'In stock',
       'low': 'Low stock',
       'critical': 'Critical',
-      'out': 'Dead stock',
+      'out': 'Out of stock',
+      'dead': 'Dead stock',
     };
     final hasActiveFilters = _stockFilter != 'all' || selectedCategory != 'All';
     final activeFilters = [
@@ -2003,7 +2020,8 @@ class _InventoryRedesignState extends State<InventoryRedesign> {
       ('ok', 'In stock'),
       ('low', 'Low stock'),
       ('critical', 'Critical'),
-      ('out', 'Dead stock'),
+      ('dead', 'Dead stock'),
+      ('out', 'Out of stock'),
     ];
 
     int matchingCount(String status, String category) => source.where((item) {
@@ -2199,9 +2217,10 @@ class _InventoryRedesignState extends State<InventoryRedesign> {
     String value,
     IconData icon,
     Color iconColor,
-    Color iconBackground,
-  ) {
-    return Container(
+    Color iconBackground, {
+    VoidCallback? onTap,
+  }) {
+    final card = Container(
       height: 80,
       padding: const EdgeInsets.symmetric(horizontal: 15),
       decoration: BoxDecoration(
@@ -2250,6 +2269,12 @@ class _InventoryRedesignState extends State<InventoryRedesign> {
           ),
         ],
       ),
+    );
+    if (onTap == null) return card;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: card,
     );
   }
 
