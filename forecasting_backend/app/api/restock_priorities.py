@@ -14,6 +14,7 @@ import httpx
 
 from .contracts import (DataUnavailableError, ProductNotFoundError,
                         ReplenishmentConfigurationUnavailableError, SessionProfile)
+from .restock_cycles import load_restock_cycles
 from .snapshot_guidance import current_stock_analysis
 
 
@@ -237,14 +238,12 @@ class StoreRestockPriorityReader:
         # cycle gate: recommendations stay exactly as the engine returns them.
         restock_cycles: dict[str, Any] = {}
         cycles_loaded = False
-        load_cycles = getattr(self._adapter, "load_restock_cycles", None)
-        if callable(load_cycles):
-            try:
-                loaded = load_cycles(session_token)
-                if isinstance(loaded, dict):
-                    restock_cycles, cycles_loaded = loaded, True
-            except Exception:
-                restock_cycles = {}
+        try:
+            loaded = load_restock_cycles(self._adapter, session_token)
+            if loaded is not None:
+                restock_cycles, cycles_loaded = loaded, True
+        except Exception:
+            restock_cycles = {}
 
         def evaluate(item: dict[str, Any]) -> dict[str, Any]:
             product = item["product"]

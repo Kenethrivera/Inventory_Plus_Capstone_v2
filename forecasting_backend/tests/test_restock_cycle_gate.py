@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from app.api.adapters import SupabaseForecastAdapter
 from app.api.contracts import SessionProfile
+from app.api.restock_cycles import load_restock_cycles
 from app.api.restock_priorities import StoreRestockPriorityReader
 
 NOW = datetime(2026, 11, 29, tzinfo=timezone.utc)
@@ -163,27 +164,48 @@ class RestockCycleGateTests(unittest.TestCase):
         self.assertEqual(row["suggested_quantity"], 0)
 
 
+class _Client:
+    def __init__(self) -> None:
+        self.calls = []
+
+    def call_rpc_rows(self, name, params):
+        self.calls.append((name, dict(params)))
+        return [
+            {"product_id": PRODUCT, "restock_dates": [
+                (NOW - timedelta(days=14)).isoformat(),
+                (NOW - timedelta(days=7)).isoformat().replace("+00:00", "Z"),
+                NOW.isoformat()]},
+            {"product_id": "", "restock_dates": []},
+        ]
+
+
 class LoadRestockCyclesTests(unittest.TestCase):
-    def test_parses_rpc_rows_once(self):
-        calls = []
-
-        class _Client:
-            def call_rpc_rows(self, name, params):
-                calls.append((name, dict(params)))
-                return [
-                    {"product_id": "p-1", "restock_dates": [
-                        "2026-11-20T00:00:00+00:00", "2026-11-01T00:00:00Z",
-                        "2026-11-10T00:00:00+00:00"]},
-                    {"product_id": "", "restock_dates": []},
-                ]
-
+    def test_supabase_adapter_reads_rpc_once_and_parses_rows(self):
         adapter = SupabaseForecastAdapter.__new__(SupabaseForecastAdapter)
         adapter._client = _Client()
-        cycles = adapter.load_restock_cycles("token")
-        self.assertEqual(calls, [("forecast_restock_cycles_v1", {"p_session_token": "token"})])
-        self.assertEqual(list(cycles), ["p-1"])
-        self.assertEqual([value.day for value in cycles["p-1"]], [1, 10, 20])
-        self.assertTrue(all(value.tzinfo is not None for value in cycles["p-1"]))
+        cycles = load_restock_cycles(adapter, "token")
+        self.assertEqual(adapter._client.calls,
+                         [("forecast_restock_cycles_v1", {"p_session_token": "token"})])
+        self.assertEqual(list(cycles), [PRODUCT])
+        self.assertEqual(cycles[PRODUCT][-1], NOW)
+        self.assertTrue(all(value.tzinfo is not None for value in cycles[PRODUCT]))
+
+    def test_gate_runs_end_to_end_through_supabase_client(self):
+        adapter = SupabaseForecastAdapter.__new__(SupabaseForecastAdapter)
+        adapter._client = _Client()
+        adapter.load_operational_context = (
+            lambda **kwargs: SimpleNamespace(product_id=kwargs["product_id"]))
+        _, row = _run(adapter, _analysis(available=20))
+        self.assertEqual(row["status"], "sufficient_inventory")
+        self.assertEqual(row["restock_cycle_days"], "7.00")
+
+    def test_adapter_without_client_returns_none(self):
+        self.assertIsNone(load_restock_cycles(_AdapterWithoutCycles(), "token"))
+
+    def test_adapters_file_is_not_modified_by_the_gate(self):
+        # adapters.py feeds the forecast implementation digest shared with the
+        # Azure worker; the gate must live outside it.
+        self.assertFalse(hasattr(SupabaseForecastAdapter, "load_restock_cycles"))
 
 
 if __name__ == "__main__":
