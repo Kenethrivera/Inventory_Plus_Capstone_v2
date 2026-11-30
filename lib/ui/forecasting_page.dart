@@ -170,6 +170,10 @@ class _ForecastingPageState extends State<ForecastingPage> {
   ForecastingApiService? _environmentApi;
   List<InventoryItem> _items = const <InventoryItem>[];
   _ForecastingView _selectedView = _ForecastingView.overview;
+  // Hidden for now: the page always runs in Live Forecasting mode. Flip these
+  // to true to bring back the mode toggle / Historical Simulation button.
+  static const bool _showForecastModeToggle = false;
+  static const bool _showHistoricalSimulationButton = false;
   bool _historicalEvaluationMode = false;
   int _historicalRefresh = 0;
 
@@ -2056,6 +2060,7 @@ class _ForecastingPageState extends State<ForecastingPage> {
                         label: const Text('Complete Simulation'),
                       ),
                     ],
+                    if (_showForecastModeToggle) ...[
                     const SizedBox(height: 16),
                     Wrap(
                       spacing: 8,
@@ -2071,6 +2076,7 @@ class _ForecastingPageState extends State<ForecastingPage> {
                           onSelected: (_) => _setHistoricalEvaluationMode(true)),
                       ],
                     ),
+                    ],
                     const SizedBox(height: 20),
                     _ForecastViewNavigation(
                       selected: _selectedView,
@@ -2225,6 +2231,7 @@ class _ForecastingPageState extends State<ForecastingPage> {
           Align(alignment: Alignment.centerRight, child: TextButton(
             onPressed: _preparingVisible || _overviewLoading ? null : _prepareVisibleForecasts,
             child: Text(_preparingVisible ? 'Preparing…' : 'Prepare missing forecasts (bounded batch)'))),
+        if (_showHistoricalSimulationButton)
         Align(alignment: Alignment.centerRight, child: TextButton(
           onPressed: _items.isEmpty ? null : _showHistoricalSimulation,
           child: const Text('Historical Simulation'))),
