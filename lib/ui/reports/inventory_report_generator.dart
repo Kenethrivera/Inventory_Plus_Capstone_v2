@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
+import 'report_fonts.dart';
 import 'report_period_text.dart';
 
 /// One row of the inventory report table - a single product.
@@ -44,7 +45,7 @@ class InventoryReportGenerator {
     String businessName = 'SPRJ Paint Center',
     String businessAddress = 'San Pedro, Laguna',
   }) async {
-    final doc = pw.Document();
+    final doc = pw.Document(theme: await ReportFonts.theme());
 
     final double totalReceived = items.fold(0.0, (s, e) => s + e.received);
     final double totalIssued = items.fold(0.0, (s, e) => s + e.issued);
