@@ -674,31 +674,22 @@ class InventoryController {
       final now = DateTime.now().toUtc();
       final cutoff = now.subtract(RollingStockThreshold.window);
       final sales = <String, List<RollingSale>>{};
-      var offset = 0;
-      while (true) {
-        final rows = await supabase
-            .from('transaction_history')
-            .select(
-              'product_id, quantity_change, created_at, operation_scope, operation_id',
-            )
-            .eq('location_id', locId)
-            .eq('transaction_type', 'checkout')
-            .gte('created_at', cutoff.toIso8601String())
-            .lte('created_at', now.toIso8601String())
-            .order('created_at')
-            .order('id')
-            .range(offset, offset + _rollingSalesPageSize - 1);
-        for (final row in rows) {
-          final productId = row['product_id']?.toString();
-          final sale = RollingSale.fromCheckoutRow(row);
-          if (productId == null || sale == null) continue;
-          sales.putIfAbsent(productId, () => <RollingSale>[]).add(sale);
-        }
-        if (rows.length < _rollingSalesPageSize) break;
-        offset += _rollingSalesPageSize;
+      // transaction_history has row-level security with no read policy, so a
+      // direct select returns 0 rows without an error. The session-checked
+      // function returns this store's last 7 days of checkout rows.
+      final dynamic rows = await supabase.rpc(
+        'rolling_checkout_sales_v1',
+        params: <String, dynamic>{'p_session_token': _requireSessionToken()},
+      );
+      for (final raw in rows as List<dynamic>) {
+        final row = Map<String, dynamic>.from(raw as Map);
+        final productId = row['product_id']?.toString();
+        final sale = RollingSale.fromCheckoutRow(row);
+        if (productId == null || sale == null) continue;
+        sales.putIfAbsent(productId, () => <RollingSale>[]).add(sale);
       }
       final cancelledCheckoutOperationIds = <String>{};
-      offset = 0;
+      var offset = 0;
       while (sales.isNotEmpty) {
         final cancelledOrders = await supabase
             .from('orders')
