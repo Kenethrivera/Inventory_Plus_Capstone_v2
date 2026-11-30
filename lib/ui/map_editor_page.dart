@@ -48,6 +48,15 @@ class _MapEditorPageState extends State<MapEditorPage> {
   // Mobile "Assign items": the product list is a collapsible sheet so the
   // map keeps most of the screen.
   bool _mobileItemsExpanded = false;
+  // Hidden for now: the "Products here" list and "Assign a product" picker in
+  // the Manage layout fixture panel. Products are placed from Assign items.
+  // Set to true to show it again.
+  static const bool _showManageAssignedProducts = false;
+  // Desktop shelf-first: clicking a rack or shelf with no product selected
+  // turns the "Items to place" list into a checklist for that fixture.
+  String? _bulkTargetId;
+  final Set<String> _bulkPicked = <String>{};
+  String _bulkLevel = _keepLevel;
   bool _hideWalls = false;
   List<MapElement> _draftLayout = <MapElement>[];
   List<MapElement> _baselineLayout = <MapElement>[];
@@ -161,6 +170,49 @@ class _MapEditorPageState extends State<MapEditorPage> {
     return widget.controller.allItems
         .where((item) => targets.containsKey(item.locationId))
         .length;
+  }
+
+  MapElement? get _bulkTarget {
+    final id = _bulkTargetId;
+    return id == null ? null : _assignmentTargets[id];
+  }
+
+  /// Desktop shelf-first: show checkboxes in the list for [element].
+  void _startShelfFirstAssign(MapElement element) {
+    if (_hasDirtyDraft || _remoteChangePending) {
+      AppToast.error(
+        context,
+        'Save or reload the map before assigning products.',
+      );
+      return;
+    }
+    if (_isSaving || _assignmentInFlight) return;
+    if (!_assignmentTargets.containsKey(element.id)) return;
+    setState(() {
+      if (_bulkTargetId != element.id) {
+        _bulkPicked.clear();
+        _bulkLevel = _keepLevel;
+      }
+      _bulkTargetId = element.id;
+      _selectedItemId = null;
+    });
+  }
+
+  void _cancelShelfFirstAssign() {
+    setState(() {
+      _bulkTargetId = null;
+      _bulkPicked.clear();
+      _bulkLevel = _keepLevel;
+    });
+  }
+
+  void _submitShelfFirstAssign() {
+    final target = _bulkTarget;
+    if (target == null || _bulkPicked.isEmpty) return;
+    final ids = _bulkPicked.toList();
+    final level = _bulkLevel;
+    _cancelShelfFirstAssign();
+    unawaited(_assignProductsToFixture(ids, target, level));
   }
 
   String? get _selectedAssignmentTargetId {
@@ -954,6 +1006,9 @@ class _MapEditorPageState extends State<MapEditorPage> {
       _selectedItemId = null;
       _productToAssignId = null;
       _mobileItemsExpanded = false;
+      _bulkTargetId = null;
+      _bulkPicked.clear();
+      _bulkLevel = _keepLevel;
     });
   }
 
@@ -1244,8 +1299,10 @@ class _MapEditorPageState extends State<MapEditorPage> {
                   child: Text(
                     _hasDirtyDraft || _remoteChangePending
                         ? 'Save or reload the map before assigning products.'
+                        : _bulkTarget != null
+                        ? 'Tick products in the list, then press Assign. Click another rack or shelf to switch.'
                         : _selectedItemId == null
-                        ? 'Select a product from the list, then tap a rack or shelf on the map.'
+                        ? 'Select a product from the list, or click a rack or shelf to add several products at once.'
                         : 'Tap a rack or shelf to place the selected product.',
                     style: TextStyle(
                       color: mobile ? _mobileOrange : _primaryBlue,
@@ -1265,8 +1322,8 @@ class _MapEditorPageState extends State<MapEditorPage> {
                   showItemPopup: false,
                   onElementSelected: _viewStyle == MapViewStyle.threeD
                       ? _selectPreviewElement
-                      : mobile && _mode == MapMode.selection
-                      ? _openShelfAssignSheet
+                      : _mode == MapMode.selection
+                      ? (mobile ? _openShelfAssignSheet : _startShelfFirstAssign)
                       : null,
                   hideWalls: _hideWalls,
                   fitEntireMap: true,
@@ -1284,7 +1341,8 @@ class _MapEditorPageState extends State<MapEditorPage> {
                   highlightId: _viewStyle == MapViewStyle.threeD
                       ? _previewElementId
                       : _mode == MapMode.selection
-                      ? _selectedAssignmentTargetId
+                      ? (!mobile ? _bulkTarget?.id : null) ??
+                            _selectedAssignmentTargetId
                       : null,
                   itemAssignmentEnabled:
                       _viewStyle == MapViewStyle.twoD &&
@@ -2089,7 +2147,13 @@ class _MapEditorPageState extends State<MapEditorPage> {
     final targets = _assignmentTargets;
     final allItems = widget.controller.allItems;
     final assignedCount = _assignedCount;
+    // Desktop shelf-first checklist; mobile uses its bottom sheet instead.
+    final bulk = mobile ? null : _bulkTarget;
+    final bulkHere = bulk == null
+        ? 0
+        : allItems.where((item) => item.locationId == bulk.id).length;
     final items = allItems.where((item) {
+      if (bulk != null && item.locationId == bulk.id) return false;
       final assigned = targets.containsKey(item.locationId);
       if (_assignFilter == 'Assigned' && !assigned) return false;
       if (_assignFilter == 'Unassigned' && assigned) return false;
@@ -2123,26 +2187,61 @@ class _MapEditorPageState extends State<MapEditorPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    const Expanded(
-                      child: Text(
-                        'Items to place',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
+                if (bulk != null)
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Add to ${_fixtureLabel(bulk)}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            Text(
+                              '$bulkHere already here',
+                              style: const TextStyle(
+                                color: Color(0xFF514A45),
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                    ),
-                    Text(
-                      '$assignedCount of ${allItems.length} assigned',
-                      style: const TextStyle(
-                        color: Color(0xFF514A45),
-                        fontSize: 12,
+                      IconButton(
+                        key: const ValueKey('map-bulk-assign-close'),
+                        tooltip: 'Cancel',
+                        onPressed: _cancelShelfFirstAssign,
+                        icon: const Icon(LucideIcons.x, size: 18),
                       ),
-                    ),
-                  ],
-                ),
+                    ],
+                  )
+                else
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'Items to place',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        '$assignedCount of ${allItems.length} assigned',
+                        style: const TextStyle(
+                          color: Color(0xFF514A45),
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ),
                 const SizedBox(height: 9),
                 ClipRRect(
                   borderRadius: BorderRadius.circular(4),
@@ -2223,7 +2322,10 @@ class _MapEditorPageState extends State<MapEditorPage> {
                     itemBuilder: (context, index) {
                       final item = items[index];
                       final assignedTarget = targets[item.locationId];
-                      final selected = _selectedItemId == item.id;
+                      final picked =
+                          bulk != null && _bulkPicked.contains(item.id);
+                      final selected =
+                          bulk == null ? _selectedItemId == item.id : picked;
                       final level = item.shelfLevel?.trim();
                       final fixtureLabel = assignedTarget == null
                           ? null
@@ -2251,6 +2353,12 @@ class _MapEditorPageState extends State<MapEditorPage> {
                             key: ValueKey('map-assign-product-${item.id}'),
                             borderRadius: BorderRadius.circular(13),
                             onTap: () => setState(() {
+                              if (bulk != null) {
+                                if (!_bulkPicked.remove(item.id)) {
+                                  _bulkPicked.add(item.id);
+                                }
+                                return;
+                              }
                               _selectedItemId = selected ? null : item.id;
                               // Product-first on mobile: hide the list so the
                               // whole map is free for the shelf tap.
@@ -2267,6 +2375,24 @@ class _MapEditorPageState extends State<MapEditorPage> {
                                 children: [
                                   Row(
                                     children: [
+                                      if (bulk != null) ...[
+                                        Checkbox(
+                                          key: ValueKey(
+                                            'map-bulk-assign-${item.id}',
+                                          ),
+                                          value: picked,
+                                          activeColor: _primaryBlue,
+                                          visualDensity: VisualDensity.compact,
+                                          onChanged: (value) => setState(() {
+                                            if (value == true) {
+                                              _bulkPicked.add(item.id);
+                                            } else {
+                                              _bulkPicked.remove(item.id);
+                                            }
+                                          }),
+                                        ),
+                                        const SizedBox(width: 4),
+                                      ],
                                       _mapProductImage(
                                         item,
                                         assignmentCard: true,
@@ -2308,7 +2434,9 @@ class _MapEditorPageState extends State<MapEditorPage> {
                                         ),
                                     ],
                                   ),
-                                  if (selected && assignedTarget != null) ...[
+                                  if (bulk == null &&
+                                      selected &&
+                                      assignedTarget != null) ...[
                                     const SizedBox(height: 6),
                                     Align(
                                       alignment: Alignment.centerRight,
@@ -2337,6 +2465,88 @@ class _MapEditorPageState extends State<MapEditorPage> {
                       );
                     },
                   ),
+          ),
+          if (bulk != null) _buildShelfFirstFooter(),
+        ],
+      ),
+    );
+  }
+
+  /// Level picker and Assign button for the desktop shelf-first checklist.
+  Widget _buildShelfFirstFooter() {
+    final count = _bulkPicked.length;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+      decoration: const BoxDecoration(
+        border: Border(top: BorderSide(color: _mobileLine)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Text(
+                'Level',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: AppStyledDropdown<String>(
+                  value: _bulkLevel,
+                  decoration: _mapInputDecoration(),
+                  items: [
+                    const DropdownMenuItem<String>(
+                      value: _keepLevel,
+                      child: Text('Keep current level'),
+                    ),
+                    const DropdownMenuItem<String>(
+                      value: '',
+                      child: Text('No level'),
+                    ),
+                    for (var number = 1; number <= maxProductLevel; number++)
+                      DropdownMenuItem<String>(
+                        value: '$number',
+                        child: Text('Level $number'),
+                      ),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) setState(() => _bulkLevel = value);
+                  },
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: _cancelShelfFirstAssign,
+                  child: const Text('Cancel'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                flex: 2,
+                child: FilledButton(
+                  key: const ValueKey('map-bulk-assign-submit'),
+                  onPressed:
+                      count == 0 ||
+                          _hasDirtyDraft ||
+                          _remoteChangePending ||
+                          _isSaving ||
+                          _assignmentInFlight
+                      ? null
+                      : _submitShelfFirstAssign,
+                  style: FilledButton.styleFrom(backgroundColor: _primaryBlue),
+                  child: Text(
+                    count == 0
+                        ? 'Select products'
+                        : 'Assign $count product${count == 1 ? '' : 's'}',
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -2993,10 +3203,12 @@ class _MapEditorPageState extends State<MapEditorPage> {
                         ),
                         const SizedBox(height: 22),
                         _buildManageSelectionControls(element),
-                        const SizedBox(height: 22),
-                        if (element.type == ElementType.rack ||
-                            element.type == ElementType.shelf)
+                        if (_showManageAssignedProducts &&
+                            (element.type == ElementType.rack ||
+                                element.type == ElementType.shelf)) ...[
+                          const SizedBox(height: 22),
                           _buildAssignedProducts(element),
+                        ],
                       ],
                     ),
                   ),
