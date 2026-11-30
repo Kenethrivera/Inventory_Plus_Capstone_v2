@@ -5426,20 +5426,21 @@ class InventoryController {
 
   Future<void> assignItemToLocation(String itemId, String? mapElementId) async {
     try {
-      if (useStage6b7SecureProductAccess) {
-        await supabase.rpc(
-          'product_map_assignment_v1',
-          params: <String, dynamic>{
-            'p_session_token': _requireSessionToken(),
-            'p_product_id': itemId,
-            'p_map_element_id': mapElementId,
-          },
+      // Always save through the session-checked function. A direct
+      // products update is blocked by row-level security and changes 0 rows
+      // without an error, so assignments vanished on refresh.
+      final saved = await supabase.rpc(
+        'product_map_assignment_v1',
+        params: <String, dynamic>{
+          'p_session_token': _requireSessionToken(),
+          'p_product_id': itemId,
+          'p_map_element_id': mapElementId,
+        },
+      );
+      if (saved != true) {
+        throw const AppUserFacingException(
+          'Map location was not saved. Refresh inventory and try again.',
         );
-      } else {
-        await supabase
-            .from('products')
-            .update({'map_element_id': mapElementId})
-            .eq('id', itemId);
       }
 
       final index = _items.indexWhere((item) => item.id == itemId);
