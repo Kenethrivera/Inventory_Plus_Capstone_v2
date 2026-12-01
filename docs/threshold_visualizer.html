@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inventory Plus · Stock threshold visualizer</title>
+<style>
+  :root {
+    --bg: #f7f5f2;
+    --card: #ffffff;
+    --text: #201d1a;
+    --muted: #6b625c;
+    --line: #e7e1db;
+    --accent: #c83d08;
+    --ok-bg: #e3f3e6;   --ok-fg: #1b6b34;   --ok-line: #9ccfa8;
+    --low-bg: #fcefd2;  --low-fg: #8a5a00;  --low-line: #ecc56e;
+    --crit-bg: #fbe1dc; --crit-fg: #a3261b; --crit-line: #ee9a8c;
+    --out-bg: #ebe8e4;  --out-fg: #3c3733;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    line-height: 1.6;
+  }
+  main { max-width: 760px; margin: 0 auto; padding: 40px 20px 56px; }
+  header { margin-bottom: 24px; }
+  .brand { display: flex; align-items: center; gap: 10px; color: var(--accent); font-weight: 600; font-size: 14px; }
+  .brand .dot { width: 26px; height: 26px; border-radius: 7px; background: var(--accent); }
+  h1 { font-size: 26px; font-weight: 600; margin: 12px 0 6px; }
+  .lead { color: var(--muted); margin: 0; font-size: 15px; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 22px 24px;
+    margin-bottom: 18px;
+  }
+  .row { display: flex; align-items: center; gap: 14px; margin-bottom: 14px; }
+  .row:last-child { margin-bottom: 0; }
+  .row label { width: 180px; font-size: 14px; color: var(--muted); }
+  .row input[type=range] { flex: 1; accent-color: var(--accent); height: 20px; }
+  .row .v { display: flex; align-items: center; justify-content: flex-end; gap: 4px; min-width: 96px; }
+  .num {
+    width: 72px; padding: 5px 8px; text-align: right;
+    font: inherit; font-size: 15px; font-weight: 600; color: var(--text);
+    background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+  }
+  .num:hover { border-color: #cfc6be; }
+  .num:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(200, 61, 8, 0.15); }
+  .unit { font-size: 15px; font-weight: 600; color: var(--muted); }
+  .status-line { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+  .status-line span:first-child { color: var(--muted); font-size: 14px; }
+  #pill { font-weight: 600; font-size: 15px; padding: 5px 16px; border-radius: 8px; }
+  #bar {
+    position: relative; height: 40px; border-radius: 8px; overflow: hidden;
+    background: var(--ok-bg); border: 1px solid var(--line);
+  }
+  #bar div { position: absolute; top: 0; bottom: 0; left: 0; }
+  #zLow { background: var(--low-bg); }
+  #zCrit { background: var(--crit-bg); }
+  #mark { width: 3px; background: var(--text); }
+  .scale { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-top: 4px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 18px; font-size: 13px; color: var(--muted); margin-top: 12px; }
+  .sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; margin-right: 5px; }
+  .steps p { margin: 6px 0; font-size: 15px; color: var(--muted); }
+  .steps b { color: var(--text); font-weight: 600; }
+  .note { color: var(--low-fg) !important; }
+  h2 { font-size: 16px; font-weight: 600; margin: 0 0 10px; }
+  .rules { width: 100%; border-collapse: collapse; font-size: 14px; }
+  .rules td { padding: 8px 6px; border-top: 1px solid var(--line); }
+  .rules tr:first-child td { border-top: 0; }
+  .rules td:last-child { text-align: right; font-weight: 600; white-space: nowrap; }
+  .presets { display: flex; flex-wrap: wrap; gap: 8px; }
+  .presets button {
+    font: inherit; font-size: 13px; cursor: pointer;
+    background: var(--card); color: var(--text);
+    border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px;
+  }
+  .presets button:hover { border-color: var(--accent); color: var(--accent); }
+  footer { color: var(--muted); font-size: 12px; text-align: center; margin-top: 24px; }
+  @media (max-width: 560px) {
+    .row { flex-wrap: wrap; gap: 6px 12px; }
+    .row label { width: 100%; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="brand"><span class="dot"></span>Inventory Plus</div>
+    <h1>How stock thresholds work</h1>
+    <p class="lead">A product's low and critical levels are a percentage of what it sold in the last 7 days, rounded up. Move the sliders to see how the status changes.</p>
+  </header>
+
+  <section class="card" aria-label="Inputs">
+    <div class="row"><label for="soldN">Sold in last 7 days</label><input type="range" id="sold" min="0" max="40" step="1" value="10" aria-label="Sold in last 7 days slider"><span class="v"><input type="number" class="num" id="soldN" min="0" max="9999" step="1" value="10"></span></div>
+    <div class="row"><label for="stockN">Stock on hand</label><input type="range" id="stock" min="0" max="40" step="1" value="6" aria-label="Stock on hand slider"><span class="v"><input type="number" class="num" id="stockN" min="0" max="9999" step="1" value="6"></span></div>
+    <div class="row"><label for="lowN">Low stock %</label><input type="range" id="low" min="1" max="100" step="1" value="30" aria-label="Low stock percent slider"><span class="v"><input type="number" class="num" id="lowN" min="1" max="100" step="1" value="30"><span class="unit">%</span></span></div>
+    <div class="row"><label for="critN">Critical %</label><input type="range" id="crit" min="1" max="100" step="1" value="10" aria-label="Critical percent slider"><span class="v"><input type="number" class="num" id="critN" min="1" max="100" step="1" value="10"><span class="unit">%</span></span></div>
+  </section>
+
+  <section class="card" aria-label="Result">
+    <div class="status-line"><span>Status</span><span id="pill" aria-live="polite">OK</span></div>
+    <div id="bar"><div id="zLow"></div><div id="zCrit"></div><div id="mark"></div></div>
+    <div class="scale"><span>0</span><span id="scaleMax">40</span></div>
+    <div class="legend">
+      <span><span class="sw" style="background:var(--crit-bg);border:1px solid var(--crit-line)"></span>Critical zone</span>
+      <span><span class="sw" style="background:var(--low-bg);border:1px solid var(--low-line)"></span>Low zone</span>
+      <span><span class="sw" style="background:var(--ok-bg);border:1px solid var(--ok-line)"></span>OK zone</span>
+      <span><span class="sw" style="background:var(--text)"></span>Your stock</span>
+    </div>
+    <div class="steps" id="steps" style="margin-top:16px"></div>
+  </section>
+
+  <section class="card" aria-label="Try these">
+    <h2>Demo steps (start with 15 in stock)</h2>
+    <div class="presets">
+      <button data-p="0,15">Add item: 0 sold, 15 in stock</button>
+      <button data-p="10,5">Order 1: sell 10</button>
+      <button data-p="11,4">Order 2: sell 1</button>
+      <button data-p="13,2">Order 3: sell 2</button>
+      <button data-p="15,0">Order 4: sell 2</button>
+      <button data-p="0,1">No sales, 1 in stock</button>
+    </div>
+  </section>
+
+  <section class="card" aria-label="Rules">
+    <h2>The rules, checked in this order</h2>
+    <table class="rules">
+      <tr><td>Stock is 0 or less</td><td style="color:var(--out-fg)">Out of stock</td></tr>
+      <tr><td>No sales in the last 7 days</td><td style="color:var(--ok-fg)">OK</td></tr>
+      <tr><td>Stock ≤ critical level</td><td style="color:var(--crit-fg)">Critical</td></tr>
+      <tr><td>Stock ≤ low level</td><td style="color:var(--low-fg)">Low</td></tr>
+      <tr><td>Anything else</td><td style="color:var(--ok-fg)">OK</td></tr>
+    </table>
+  </section>
+
+  <footer>Only checkout sales count; manual adjustments and cancelled orders are ignored.</footer>
+</main>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const STYLES = {
+    ok:       ['OK',           'var(--ok-bg)',   'var(--ok-fg)'],
+    low:      ['Low',          'var(--low-bg)',  'var(--low-fg)'],
+    critical: ['Critical',     'var(--crit-bg)', 'var(--crit-fg)'],
+    out:      ['Out of stock', 'var(--out-bg)',  'var(--out-fg)'],
+  };
+  const fmt = (n) => String(Math.round(n * 100) / 100);
+
+  function update() {
+    const sold = values.sold, stock = values.stock;
+    const lowPct = values.low, critPct = values.crit;
+
+    const critLevel = Math.ceil(sold * critPct / 100);
+    const lowLevel = Math.ceil(sold * lowPct / 100);
+
+    let status, why;
+    if (stock <= 0) { status = 'out'; why = 'Stock is 0, so it is out of stock.'; }
+    else if (sold <= 0) { status = 'ok'; why = 'No sales in 7 days, so it always counts as OK.'; }
+    else if (stock <= critLevel) { status = 'critical'; why = stock + ' ≤ ' + critLevel + ', so it is critical.'; }
+    else if (stock <= lowLevel) { status = 'low'; why = stock + ' ≤ ' + lowLevel + ' but above ' + critLevel + ', so it is low.'; }
+    else { status = 'ok'; why = stock + ' is above ' + lowLevel + ', so it is OK.'; }
+
+    const [label, bg, fg] = STYLES[status];
+    const pill = $('pill');
+    pill.textContent = label;
+    pill.style.background = bg;
+    pill.style.color = fg;
+
+    const max = Math.max(40, lowLevel + 2, stock + 2);
+    const pct = (v) => Math.min(100, (v / max) * 100) + '%';
+    $('scaleMax').textContent = max;
+    $('zLow').style.width = sold > 0 ? pct(lowLevel + 0.5) : '0';
+    $('zCrit').style.width = sold > 0 ? pct(critLevel + 0.5) : '0';
+    $('mark').style.left = 'calc(' + pct(stock) + ' - 1px)';
+
+    let html = '';
+    if (sold > 0) {
+      html += '<p>1. Critical level = ' + sold + ' × ' + critPct + '% = ' + fmt(sold * critPct / 100) + ' → rounded up to <b>' + critLevel + '</b></p>';
+      html += '<p>2. Low level = ' + sold + ' × ' + lowPct + '% = ' + fmt(sold * lowPct / 100) + ' → rounded up to <b>' + lowLevel + '</b></p>';
+      html += '<p>3. <b>' + why + '</b></p>';
+      if (critLevel === lowLevel) {
+        html += '<p class="note">Both levels round to ' + critLevel + ', so this product skips Low and goes straight to Critical.</p>';
+      }
+    } else {
+      html = '<p><b>' + why + '</b></p>';
+    }
+    $('steps').innerHTML = html;
+  }
+
+  // Each value has a slider and a number box that stay in sync.
+  // Typed numbers can go past the slider's end; the slider grows to fit.
+  const LIMITS = { sold: [0, 9999], stock: [0, 9999], low: [1, 100], crit: [1, 100] };
+  const values = { sold: 0, stock: 15, low: 30, crit: 10 };
+
+  function setValue(key, raw, fromBox) {
+    const [min, max] = LIMITS[key];
+    let v = Math.round(Number(raw));
+    if (!Number.isFinite(v)) return;
+    v = Math.min(max, Math.max(min, v));
+    values[key] = v;
+    const slider = $(key);
+    if (v > +slider.max) slider.max = String(v);
+    slider.value = String(v);
+    if (!fromBox) $(key + 'N').value = String(v);
+    update();
+  }
+
+  Object.keys(values).forEach((key) => {
+    $(key).addEventListener('input', (e) => setValue(key, e.target.value, false));
+    const box = $(key + 'N');
+    box.addEventListener('input', (e) => {
+      if (e.target.value !== '') setValue(key, e.target.value, true);
+    });
+    box.addEventListener('change', (e) => {
+      if (e.target.value === '') e.target.value = String(values[key]);
+      else setValue(key, e.target.value, false);
+    });
+  });
+
+  document.querySelectorAll('.presets button').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const [sold, stock] = btn.dataset.p.split(',');
+      setValue('sold', sold, false);
+      setValue('stock', stock, false);
+    });
+  });
+  // Browsers can refill form fields after a reload; reset them all to the
+  // defaults so the boxes, sliders and result always agree.
+  Object.keys(values).forEach((key) => setValue(key, values[key], false));
+</script>
+</body>
+</html>
