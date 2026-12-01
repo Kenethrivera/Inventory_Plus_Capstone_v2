@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import 'stock_threshold_visualizer_dialog.dart';
+
 class StockThresholdPreview extends StatelessWidget {
   const StockThresholdPreview({
     super.key,
@@ -35,13 +37,48 @@ class StockThresholdPreview extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
-            'Threshold preview',
-            style: TextStyle(
-              color: _muted,
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-            ),
+          Row(
+            children: [
+              const Text(
+                'Threshold preview',
+                style: TextStyle(
+                  color: _muted,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Tooltip(
+                message: 'How stock thresholds work',
+                child: InkWell(
+                  key: const Key('stock-threshold-help'),
+                  customBorder: const CircleBorder(),
+                  onTap: () => showStockThresholdVisualizer(
+                    context,
+                    lowPercent: low,
+                    criticalPercent: critical,
+                  ),
+                  child: Container(
+                    width: 20,
+                    height: 20,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(color: _muted.withValues(alpha: .6)),
+                    ),
+                    child: const Text(
+                      '?',
+                      style: TextStyle(
+                        color: _muted,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        height: 1,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 9),
           SizedBox(
