@@ -101,53 +101,34 @@ void main() {
     await tester.pumpAndSettle();
     await openAdvanced(tester, 'Charts and model details');
     expect(find.textContaining('84 pcs'), findsWidgets);
-    Future<void> selectScope(String label) async {
-      await tester.tap(find.byKey(const Key('forecast-overview-scope-selector')));
+    Future<void> selectUnit(String label) async {
+      await tester.tap(find.byKey(const Key('forecast-chart-unit-selector')));
       await tester.pumpAndSettle();
-      expect(find.text('All pcs'), findsWidgets);
-      expect(find.text('All bag'), findsWidgets);
-      expect(find.text('All kl'), findsWidgets);
-      if (label == 'Phillips Screwdriver') {
-        await tester.enterText(find.byKey(const Key('forecast-scope-search')), 'Phillips');
-        await tester.pumpAndSettle();
-      }
+      expect(find.text('pcs'), findsWidgets);
+      expect(find.text('bag'), findsWidgets);
+      expect(find.text('kl'), findsWidgets);
       await tester.tap(find.text(label).last);
       await tester.pumpAndSettle();
     }
-    await selectScope('All bag');
+    await selectUnit('bag');
     expect(overviewUrls.last.queryParameters['unit'], 'bag');
     expect(find.textContaining('84 pcs'), findsNothing);
-    await selectScope('All kl');
+    await selectUnit('kl');
     expect(overviewUrls.last.queryParameters['unit'], 'kl');
-    await selectScope('All pcs');
+    await selectUnit('pcs');
     expect(overviewUrls.last.queryParameters['unit'], 'pcs');
     expect(find.textContaining('84 pcs'), findsWidgets);
-    await tester.tap(find.text('Back to purchasing decisions'));
+    await tester.tap(find.byTooltip('Close panel'));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.byTooltip('Next page'));
     await tester.tap(find.byTooltip('Next page'));
     await tester.pumpAndSettle();
     expect(overviewUrls.last.queryParameters['page'], '2');
     await openAdvanced(tester, 'Charts and model details');
-    await tester.tap(find.byKey(const Key('forecast-overview-scope-selector')));
-    await tester.pumpAndSettle();
-    expect(find.text('All bag'), findsWidgets);
-    expect(find.text('All kl'), findsWidgets);
-    await tester.tap(find.text('All pcs').last);
-    await tester.pumpAndSettle();
-    await selectScope('All bag');
-    await selectScope('Tools');
-    expect(overviewUrls.last.queryParameters['unit'], 'pcs');
-    await selectScope('Phillips Screwdriver');
-    expect(overviewUrls.last.queryParameters['search'], 'SKU-1005');
-    await selectScope('All bag');
+    await selectUnit('bag');
+    expect(overviewUrls.last.queryParameters['page'], '1');
     expect(overviewUrls.last.queryParameters.containsKey('search'), isFalse);
-    await openAdvanced(tester, 'Product forecast');
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('forecast-view-overview')));
-    await tester.pumpAndSettle();
-    await openAdvanced(tester, 'Charts and model details');
-    await selectScope('All pcs');
+    await selectUnit('pcs');
     expect(find.textContaining('84 pcs'), findsWidgets);
     expect(tester.takeException(), isNull);
   });
@@ -188,7 +169,7 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
-  testWidgets('Generate queues one product then polls saved completion into original chart', (tester) async {
+  testWidgets('Prepare forecast updates the product panel with saved demand', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1300, 1400));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final inventory = RecoveryInventory([InventoryItem(id: 'product-1', name: 'Claw Hammer', sku: 'HAMMER-01',
@@ -233,9 +214,7 @@ void main() {
     await tester.pumpAndSettle();
     await openAdvanced(tester, 'Product forecast');
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('forecast-product-picker-open')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Claw Hammer').last);
+    await tester.tap(find.text('Product forecast'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Prepare forecast'));
     await tester.pumpAndSettle();
@@ -243,20 +222,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(postCount, greaterThanOrEqualTo(1));
     expect(productReads, greaterThanOrEqualTo(2));
-    expect(find.byKey(const Key('product-demand-trend')),findsOneWidget);
-    expect(tester.widget<Text>(find.byKey(const Key('forecast-total'))).data,'84 pcs');
-    await tester.tap(find.byKey(const Key('forecast-view-overview')));
+    expect(find.text('Saved demand forecast'), findsOneWidget);
+    expect(find.text('84 pcs'), findsOneWidget);
+    await tester.tap(find.byTooltip('Close panel'));
     await tester.pumpAndSettle();
-    expect(overviewReads, 2);
+    await tester.tap(find.text('Refresh forecast'));
+    await tester.pumpAndSettle();
+    expect(overviewReads, greaterThanOrEqualTo(2));
     await openAdvanced(tester, 'Charts and model details');
     expect(find.textContaining('84 pcs'), findsWidgets);
-    await openAdvanced(tester, 'Product forecast');
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('forecast-view-overview')));
-    await tester.pumpAndSettle();
-    expect(overviewReads, 2);
-    await tester.pump(const Duration(seconds:15));
-    expect(productReads, greaterThanOrEqualTo(2));
     expect(tester.takeException(),isNull);
     await tester.pumpWidget(const SizedBox());
   });

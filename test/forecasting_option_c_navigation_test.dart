@@ -115,6 +115,33 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('loading restock board does not overflow at app content width',
+      (tester) async {
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    for (final scale in [1.0, 1.3]) {
+      for (final width in [850.0, 900.0, 950.0, 1024.0]) {
+        await tester.binding.setSurfaceSize(Size(width, 900));
+        await tester.pumpWidget(MaterialApp(home: Scaffold(body:
+          MediaQuery(data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+            child: SingleChildScrollView(child: ForecastRestockBoard(
+              snapshotPage: null, priorityPage: null, loading: true,
+              error: null, onOpenProduct: (_) {},
+              onSeeAllProducts: () {}, onShowGuide: () {},
+            ))))));
+        await tester.pump();
+        expect(tester.takeException(), isNull,
+          reason: 'Board width $width, text scale $scale');
+        final actions = tester.getRect(
+          find.byKey(const Key('forecast-recommended-actions')));
+        final beforeOrders = tester.getRect(
+          find.byKey(const Key('forecast-before-orders-card')));
+        expect(beforeOrders.height, greaterThanOrEqualTo(164));
+        expect((actions.bottom - beforeOrders.bottom).abs(), lessThan(1),
+          reason: 'Board width $width, text scale $scale');
+      }
+    }
+  });
+
   testWidgets('option C tabs and detail panels use the existing forecast API', (
     tester,
   ) async {
@@ -197,6 +224,51 @@ void main() {
             200,
           );
         }
+        if (request.url.path.endsWith('/forecast-performance')) {
+          expect(request.url.queryParameters['product_id'], 'rice');
+          return http.Response(jsonEncode({
+            'business_timezone': 'Asia/Manila',
+            'data_source_available': true,
+            'items': [{
+              'recommendation_id': 17,
+              'location_id': 'store',
+              'product_id': 'rice',
+              'product_name': 'Rice',
+              'product_sku': 'RICE-1',
+              'inventory_unit': 'pcs',
+              'recommendation_date': '2026-09-01T00:00:00+08:00',
+              'forecast_period_start': '2026-09-01',
+              'forecast_period_end': '2026-09-28',
+              'predicted_demand': 20,
+              'forecast_model': 'lightgbm',
+              'forecast_version': '1',
+              'training_history_days': 365,
+              'evaluation_status': 'completed_evaluable',
+              'status_explanation': 'Completed sales retrieved.',
+              'evaluable': true,
+              'actual_completed_sales': 5,
+              'signed_forecast_error': 15,
+              'absolute_error': 15,
+              'percentage_error': 300,
+              'error_direction': 'overprediction',
+              'synthetic_sales': false,
+              'sales_provenance': 'completed_sales',
+              'stock_availability_known': true,
+            }],
+            'summaries_by_unit': [{
+              'inventory_unit': 'pcs',
+              'evaluation_count': 1,
+              'zero_actual_count': 0,
+              'predicted_total': 20,
+              'actual_total': 5,
+              'absolute_error_total': 15,
+              'signed_error_total': 15,
+              'wape': 300,
+              'forecast_bias': 300,
+            }],
+            'limitations': ['Saved forecasts only.'],
+          }), 200);
+        }
         if (request.url.path.contains('/products/rice/')) {
           return http.Response(
             jsonEncode({
@@ -267,13 +339,15 @@ void main() {
     expect(panel, findsOneWidget);
     expect(tester.getTopLeft(panel).dy, 0);
     expect(tester.getSize(panel).height, 900);
-    expect(find.text('Suggested purchase'), findsOneWidget);
+    expect(find.text('SUGGESTED PURCHASE'), findsOneWidget);
     expect(find.text('Current stock'), findsOneWidget);
     expect(find.text('Expected demand'), findsOneWidget);
     expect(find.text('When to act'), findsOneWidget);
     expect(find.text('Why this is suggested'), findsOneWidget);
     expect(find.text('Review restock decision'), findsOneWidget);
     expect(find.text('Advanced product analysis'), findsOneWidget);
+    await tester.ensureVisible(find.text('Review restock decision'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Review restock decision'));
     await tester.pumpAndSettle();
     expect(panel, findsOneWidget);
@@ -325,6 +399,8 @@ void main() {
     await tester.tap(find.text('Details →').first);
     await tester.pumpAndSettle();
     expect(panel, findsOneWidget);
+    await tester.ensureVisible(find.text('Review restock decision'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Review restock decision'));
     await tester.pumpAndSettle();
     expect(find.text('Review before purchasing'), findsOneWidget);
@@ -337,11 +413,29 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Advanced forecasting'), findsOneWidget);
     expect(find.text('Charts and model details'), findsOneWidget);
-    expect(find.text('Forecast jobs'), findsOneWidget);
+    expect(find.text('Forecast accuracy'), findsOneWidget);
+    expect(find.text('Forecast jobs'), findsNothing);
+    expect(find.text('Complete simulation'), findsNothing);
     await tester.tap(find.text('Charts and model details').last);
     await tester.pumpAndSettle();
-    expect(find.text('Back to purchasing decisions'), findsOneWidget);
-    expect(find.byKey(const Key('forecast-advanced-details')), findsNothing);
+    expect(panel, findsOneWidget);
+    expect(find.byKey(const Key('forecast-charts-panel')), findsOneWidget);
+    expect(find.text('Demand across the saved four-week period · pcs'), findsOneWidget);
+    expect(find.text('Back to purchasing decisions'), findsNothing);
+    await tester.ensureVisible(find.text('Back to advanced forecasting'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Back to advanced forecasting'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Forecast accuracy'));
+    await tester.pumpAndSettle();
+    expect(panel, findsOneWidget);
+    expect(find.byKey(const Key('forecast-accuracy-panel')), findsOneWidget);
+    expect(find.text('Back to purchasing decisions'), findsNothing);
+    expect(find.text('Predicted demand'), findsOneWidget);
+    expect(find.text('Recorded sales'), findsOneWidget);
+    expect(find.text('300%'), findsOneWidget);
+    await tester.tap(find.byTooltip('Close panel'));
+    await tester.pumpAndSettle();
 
     await tester.ensureVisible(find.byKey(const Key('forecast-view-all-products')));
     await tester.pumpAndSettle();

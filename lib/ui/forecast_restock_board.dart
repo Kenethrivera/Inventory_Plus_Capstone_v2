@@ -270,7 +270,8 @@ class ForecastRestockBoard extends StatelessWidget {
                   color: _forecastBody))),
           ])),
           const SizedBox(height: 12),
-          info(const Key('forecast-before-orders-card'), 'Before you place orders', Column(
+          ConstrainedBox(constraints: const BoxConstraints(minHeight: 164),
+            child: info(const Key('forecast-before-orders-card'), 'Before you place orders', Column(
             crossAxisAlignment: CrossAxisAlignment.start, children: [
             const Text('✓ Check current shelf count\n✓ Confirm supplier delivery date\n✓ Review products with outdated data',
               style: TextStyle(fontSize: 12, height: 1.7,
@@ -278,7 +279,7 @@ class ForecastRestockBoard extends StatelessWidget {
             const SizedBox(height: 12),
             OutlinedButton(onPressed: onShowGuide,
               child: const Text('Open restocking guide')),
-          ])),
+          ]))),
         ]);
         if (constraints.maxWidth < 840) return Column(children: [
           recommended(), const SizedBox(height: 12), side]);

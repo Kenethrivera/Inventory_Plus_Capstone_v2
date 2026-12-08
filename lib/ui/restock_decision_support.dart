@@ -6,7 +6,6 @@ class _RestockDecisionRow {
     this.demand,
     this.shortfall,
     this.stock,
-    this.producer,
     this.note,
     this.comparable = false,
   });
@@ -15,7 +14,6 @@ class _RestockDecisionRow {
   final double? demand;
   final double? shortfall;
   final double? stock;
-  final String? producer;
   final String? note;
   final bool comparable;
 }
@@ -286,10 +284,6 @@ class _RestockDecisionDialogState extends State<_RestockDecisionDialog> {
           ? insight!.suggestedRestockQuantity
           : null;
       final fallback = analysis.forecast.experimentalFallbackReason;
-      final actualProducer = analysis.forecast.model;
-      final normalizedProducer = actualProducer == 'calibrated_blend'
-          ? 'blend'
-          : actualProducer;
       final limitation = insight == null
           ? 'Selected-model preliminary calculation is unavailable from this API.'
           : insight.reliability == PreliminaryReliability.unavailable
@@ -306,8 +300,6 @@ class _RestockDecisionDialogState extends State<_RestockDecisionDialog> {
           analysis.forecast.coldStartReason == null
               ? 'Cold-start forecast.'
               : 'Cold-start forecast: ${analysis.forecast.coldStartReason}.',
-        if (normalizedProducer != normalized)
-          'Requested model used ${_label(actualProducer)} as its actual producer.',
         if (fallback != null && fallback.isNotEmpty)
           'Fallback: ${_forecastWarningMessage(fallback)}',
         if (limitation != null && limitation.isNotEmpty) limitation,
@@ -317,7 +309,6 @@ class _RestockDecisionDialogState extends State<_RestockDecisionDialog> {
         demand: safeDemand,
         shortfall: shortfall,
         stock: stock,
-        producer: _label(actualProducer),
         note: notes.isEmpty ? null : notes.join(' '),
         comparable:
             analysis.preliminaryComparisonEligible &&
@@ -587,11 +578,6 @@ class _RestockDecisionDialogState extends State<_RestockDecisionDialog> {
               ),
             ],
           ),
-          if (row.producer != null && row.producer != _label(row.model))
-            Text(
-              'Actual producer: ${row.producer}',
-              style: const TextStyle(fontSize: 10, color: _forecastMuted),
-            ),
           if (row.note != null)
             Padding(
               padding: const EdgeInsets.only(top: 5),
@@ -817,11 +803,6 @@ class _RestockDecisionDialogState extends State<_RestockDecisionDialog> {
             color: selected ? _forecastAccentDark : _forecastInk,
           ),
         ),
-        if (row.producer != null)
-          Text(
-            'Actual producer: ${row.producer}',
-            style: const TextStyle(fontSize: 11, color: _forecastMuted),
-          ),
       ],
     );
     return Container(

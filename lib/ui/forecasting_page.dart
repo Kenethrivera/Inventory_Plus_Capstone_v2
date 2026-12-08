@@ -112,6 +112,8 @@ enum _ForecastAdvancedSection { charts, product, accuracy, jobs }
 
 enum _ForecastDrawerMode {
   advanced,
+  charts,
+  accuracy,
   product,
   review,
   productAdvanced,
@@ -208,6 +210,10 @@ class _ForecastingPageState extends State<ForecastingPage> {
   bool _showAllProducts = false;
   _ForecastAdvancedSection _advancedSection = _ForecastAdvancedSection.charts;
   _ForecastDrawerMode _drawerMode = _ForecastDrawerMode.advanced;
+  String? _advancedChartUnit;
+  bool get _localForecastToolsAvailable =>
+      kDebugMode && kIsWeb &&
+      const {'localhost', '127.0.0.1'}.contains(Uri.base.host);
   final ValueNotifier<int> _drawerRevision = ValueNotifier<int>(0);
   final ScrollController _drawerScrollController = ScrollController();
   bool _historicalEvaluationMode = false;
@@ -300,6 +306,8 @@ class _ForecastingPageState extends State<ForecastingPage> {
 
   bool get _productForecastActive =>
       _selectedView == _ForecastingView.product ||
+      (_forecastPanelOpen &&
+          _drawerMode == _ForecastDrawerMode.productForecast) ||
       (_selectedView == _ForecastingView.jobs &&
           _advancedSection == _ForecastAdvancedSection.product);
 
@@ -1145,6 +1153,9 @@ class _ForecastingPageState extends State<ForecastingPage> {
       }
       if (mounted && generation == _overviewGeneration) {
         setState(() => _overviewLoading = false);
+        if (_forecastPanelOpen && _drawerMode == _ForecastDrawerMode.charts) {
+          _drawerRevision.value++;
+        }
       }
     }
   }
@@ -1462,6 +1473,9 @@ class _ForecastingPageState extends State<ForecastingPage> {
       }
       if (mounted && generation == _overviewGeneration) {
         setState(() => _overviewLoading = false);
+        if (_forecastPanelOpen && _drawerMode == _ForecastDrawerMode.charts) {
+          _drawerRevision.value++;
+        }
       }
     }
   }
@@ -1821,6 +1835,9 @@ class _ForecastingPageState extends State<ForecastingPage> {
       _forecastPerformanceLoading = true;
       _forecastPerformanceError = null;
     });
+    if (_forecastPanelOpen && _drawerMode == _ForecastDrawerMode.accuracy) {
+      _drawerRevision.value++;
+    }
     try {
       final report = await _api().loadForecastPerformance(
         productId: selectedId,
@@ -1863,6 +1880,9 @@ class _ForecastingPageState extends State<ForecastingPage> {
           generation == _performanceGeneration &&
           selectedId == _accuracyProductId) {
         setState(() => _forecastPerformanceLoading = false);
+        if (_forecastPanelOpen && _drawerMode == _ForecastDrawerMode.accuracy) {
+          _drawerRevision.value++;
+        }
       }
     }
   }
@@ -2019,6 +2039,7 @@ class _ForecastingPageState extends State<ForecastingPage> {
     // logical identity. The authorized bootstrap decides whether to queue or
     // return that identity's existing job without retrying a terminal failure.
     setState(() => _preparingForecast = true);
+    if (_forecastPanelOpen) _drawerRevision.value++;
     try {
       final requestedModel = _selectedModel;
       final report = await _api().prepareForecast(
@@ -2148,7 +2169,10 @@ class _ForecastingPageState extends State<ForecastingPage> {
     } catch (_) {
       if (mounted) AppToast.error(context, 'Unable to prepare the forecast.');
     } finally {
-      if (mounted) setState(() => _preparingForecast = false);
+      if (mounted) {
+        setState(() => _preparingForecast = false);
+        if (_forecastPanelOpen) _drawerRevision.value++;
+      }
     }
   }
 
@@ -2449,12 +2473,22 @@ class _ForecastingPageState extends State<ForecastingPage> {
         ),
       ],
     );
+    final headerControlStyle = OutlinedButton.styleFrom(
+      foregroundColor: _forecastInk,
+      backgroundColor: Colors.white,
+      minimumSize: const Size(0, 40),
+      padding: const EdgeInsets.symmetric(horizontal: 15),
+      side: const BorderSide(color: _forecastLine),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+      textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+    );
     final actions = Wrap(
       spacing: 8,
       runSpacing: 8,
       children: [
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+          height: 40,
+          padding: const EdgeInsets.symmetric(horizontal: 15),
           decoration: BoxDecoration(
             color: Colors.white,
             border: Border.all(color: _forecastLine),
@@ -2463,20 +2497,17 @@ class _ForecastingPageState extends State<ForecastingPage> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(
-                LucideIcons.calendarDays,
-                size: 15,
-                color: _forecastMuted,
-              ),
-              const SizedBox(width: 8),
               Text(
                 _forecastMonthYear(_snapshotOverview),
                 style: const TextStyle(
                   fontSize: 12,
-                  fontWeight: FontWeight.w600,
+                  fontWeight: FontWeight.w700,
                   color: _forecastInk,
                 ),
               ),
+              const SizedBox(width: 13),
+              const Icon(LucideIcons.chevronDown, size: 13,
+                color: _forecastInk),
             ],
           ),
         ),
@@ -2487,6 +2518,7 @@ class _ForecastingPageState extends State<ForecastingPage> {
           },
           icon: const Icon(LucideIcons.settings2, size: 16),
           label: const Text('Advanced'),
+          style: headerControlStyle,
         ),
       ],
     );
@@ -2580,18 +2612,24 @@ class _ForecastingPageState extends State<ForecastingPage> {
           children: [
             Row(
               children: [
-                if (productFlow && _drawerMode != _ForecastDrawerMode.product)
+                if ((productFlow && _drawerMode != _ForecastDrawerMode.product) ||
+                    _drawerMode == _ForecastDrawerMode.charts ||
+                    _drawerMode == _ForecastDrawerMode.accuracy)
                   TextButton.icon(
                     onPressed: () => _switchForecastPanel(switch (_drawerMode) {
                       _ForecastDrawerMode.review => _ForecastDrawerMode.product,
                       _ForecastDrawerMode.productAdvanced =>
                         _ForecastDrawerMode.review,
+                      _ForecastDrawerMode.charts ||
+                      _ForecastDrawerMode.accuracy => _ForecastDrawerMode.advanced,
                       _ => _ForecastDrawerMode.productAdvanced,
                     }),
                     icon: const Icon(LucideIcons.arrowLeft, size: 16),
                     label: Text(switch (_drawerMode) {
                       _ForecastDrawerMode.review => 'Product decision',
                       _ForecastDrawerMode.productAdvanced => 'Decision review',
+                      _ForecastDrawerMode.charts ||
+                      _ForecastDrawerMode.accuracy => 'Advanced forecasting',
                       _ => 'Advanced analysis',
                     }),
                   ),
@@ -2604,7 +2642,11 @@ class _ForecastingPageState extends State<ForecastingPage> {
               ],
             ),
             const SizedBox(height: 6),
-            if (_drawerMode == _ForecastDrawerMode.product) ...[
+            if (_drawerMode == _ForecastDrawerMode.charts) ...[
+              _buildChartsDrawer(),
+            ] else if (_drawerMode == _ForecastDrawerMode.accuracy) ...[
+              _buildAccuracyDrawer(),
+            ] else if (_drawerMode == _ForecastDrawerMode.product) ...[
               Text(
                 '${_forecastMonthYear(_snapshotOverview).toUpperCase()} · PRODUCT DECISION',
                 style: const TextStyle(
@@ -2731,21 +2773,23 @@ class _ForecastingPageState extends State<ForecastingPage> {
                 LucideIcons.chartNoAxesCombined,
                 'Charts and model details',
                 'Demand trends, selected model, and sales history coverage.',
-                () => _openAdvancedSection(_ForecastAdvancedSection.charts),
+                () => _switchForecastPanel(_ForecastDrawerMode.charts),
               ),
               _advancedDrawerItem(
                 LucideIcons.chartColumnIncreasing,
                 'Forecast accuracy',
                 'Compare saved predictions with recorded sales.',
-                () => _openAdvancedSection(_ForecastAdvancedSection.accuracy),
+                () => _openAccuracyDrawer(),
               ),
-              _advancedDrawerItem(
-                LucideIcons.listChecks,
-                'Forecast jobs',
-                'View pending, running, and completed forecast work.',
-                () => _openAdvancedSection(_ForecastAdvancedSection.jobs),
-              ),
-              if (completeSimulationAllowed(widget.controller))
+              if (_localForecastToolsAvailable)
+                _advancedDrawerItem(
+                  LucideIcons.listChecks,
+                  'Forecast jobs',
+                  'View pending, running, and completed forecast work.',
+                  () => _openAdvancedSection(_ForecastAdvancedSection.jobs),
+                ),
+              if (_localForecastToolsAvailable &&
+                  completeSimulationAllowed(widget.controller))
                 _advancedDrawerItem(
                   LucideIcons.play,
                   'Complete simulation',
@@ -2771,52 +2815,10 @@ class _ForecastingPageState extends State<ForecastingPage> {
   Widget _buildProductDecisionDrawerDetails() {
     final item = _selectedItem;
     if (item == null) return const SizedBox.shrink();
-    final snapshot =
-        _snapshotOverview?.items
-            .where((row) => row.productId == item.id)
-            .firstOrNull ??
-        (_snapshotProduct?.productId == item.id ? _snapshotProduct : null);
-    final priority = _storeRestockPage?.items
-        .where((row) => row.productId == item.id)
-        .firstOrNull;
-    final unavailable = _storeRestockPage?.unavailableItems
-        .where((row) => row.productId == item.id)
-        .firstOrNull;
-    final row = _ForecastDecisionRow(
-      productId: item.id,
-      productName: item.name,
-      sku: item.sku,
-      category: item.category,
-      unit: item.unit,
-      snapshot: snapshot,
-      priority: priority,
-      unavailable: unavailable,
-    );
+    final row = _drawerDecisionRow!;
     final statusColor = row.decisionLabel == 'Restock suggested'
         ? _forecastAccentDark
         : _forecastMuted;
-    Widget detail(String label, String value) => Padding(
-      padding: const EdgeInsets.symmetric(vertical: 15),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              label,
-              style: const TextStyle(fontSize: 13, color: _forecastBody),
-            ),
-          ),
-          const SizedBox(width: 16),
-          Text(
-            value,
-            style: const TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w700,
-              color: _forecastInk,
-            ),
-          ),
-        ],
-      ),
-    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -2838,14 +2840,30 @@ class _ForecastingPageState extends State<ForecastingPage> {
             ),
           ),
         ),
-        const SizedBox(height: 24),
-        detail('Suggested purchase', row.suggestedLabel),
+        const SizedBox(height: 17),
+        Container(
+          padding: const EdgeInsets.all(17),
+          decoration: BoxDecoration(color: _forecastAccentSoft,
+            borderRadius: BorderRadius.circular(11)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('SUGGESTED PURCHASE', style: TextStyle(fontSize: 10,
+                letterSpacing: 1, fontWeight: FontWeight.w700,
+                color: _forecastMuted)),
+              const SizedBox(height: 7),
+              Text(row.suggestedLabel, style: const TextStyle(fontSize: 31,
+                fontWeight: FontWeight.w700, color: _forecastAccentDark)),
+              const SizedBox(height: 3),
+              const Text('Use this as a starting point for review.',
+                style: TextStyle(fontSize: 12, color: _forecastBody)),
+            ]),
+        ),
+        const SizedBox(height: 13),
+        _drawerFact('Current stock', row.stockLabel),
         const Divider(height: 1, color: _forecastLine),
-        detail('Current stock', row.stockLabel),
+        _drawerFact('Expected demand', row.demandLabel),
         const Divider(height: 1, color: _forecastLine),
-        detail('Expected demand', row.demandLabel),
-        const Divider(height: 1, color: _forecastLine),
-        detail('When to act', row.whenLabel),
+        _drawerFact('When to act', row.whenLabel),
         const Divider(height: 1, color: _forecastLine),
         const SizedBox(height: 28),
         const Text(
@@ -2866,41 +2884,12 @@ class _ForecastingPageState extends State<ForecastingPage> {
           ),
         ),
         const SizedBox(height: 20),
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: const Color(0xFFFFF6E9),
-            border: Border.all(color: const Color(0xFFF0D5A8)),
-            borderRadius: BorderRadius.circular(9),
-          ),
-          child: Text(
-            'Forecast guidance for ${_forecastMonthYear(_snapshotOverview)} is a starting point. Confirm physical stock and supplier terms before purchasing.',
-            style: const TextStyle(
-              fontSize: 12,
-              height: 1.5,
-              color: Color(0xFF86622C),
-            ),
-          ),
-        ),
+        _drawerNote('Forecast guidance for ${_forecastMonthYear(_snapshotOverview)} is a starting point. Confirm physical stock and supplier terms before purchasing.'),
         const SizedBox(height: 20),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            FilledButton(
-              onPressed: () => _switchForecastPanel(_ForecastDrawerMode.review),
-              style: FilledButton.styleFrom(
-                backgroundColor: _forecastAccentDark,
-              ),
-              child: const Text('Review restock decision'),
-            ),
-            OutlinedButton(
-              onPressed: () =>
-                  _switchForecastPanel(_ForecastDrawerMode.productAdvanced),
-              child: const Text('Advanced product analysis'),
-            ),
-          ],
-        ),
+        _drawerPrimary('Review restock decision', _ForecastDrawerMode.review),
+        const SizedBox(height: 8),
+        _drawerSecondary('Advanced product analysis',
+          _ForecastDrawerMode.productAdvanced),
       ],
     );
   }
@@ -3218,6 +3207,17 @@ class _ForecastingPageState extends State<ForecastingPage> {
             _error ??
                 'A usable saved 28-day forecast is unavailable for this product and model.',
           ),
+          if (item != null &&
+              !const {'queued', 'running'}.contains(_snapshotProduct?.status)) ...[
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: _preparingForecast ? null : () =>
+                unawaited(_prepareForecast()),
+              icon: const Icon(LucideIcons.refreshCw, size: 16),
+              label: Text(_preparingForecast
+                ? 'Preparing forecast…' : 'Prepare forecast'),
+            ),
+          ],
         ] else ...[
           Row(
             children: [
@@ -3409,6 +3409,307 @@ class _ForecastingPageState extends State<ForecastingPage> {
     );
   }
 
+  ({DateTime start, List<double> daily})? _drawerSavedSeries(
+      ForecastSnapshotItem item) {
+    if (item.status != 'completed' ||
+        item.analysis?.forecast.zeroIsUnknownDemand == true) return null;
+    final values = <double>[];
+    final dates = <DateTime>[];
+    final analysis = item.analysis;
+    if (analysis != null && analysis.forecast.daily.length == 28) {
+      for (final point in analysis.forecast.daily) {
+        values.add(point.quantity);
+        dates.add(point.date);
+      }
+    } else {
+      final raw = item.forecastSummary?['daily'];
+      if (raw is! List || raw.length != 28) return null;
+      for (final point in raw) {
+        if (point is! Map) return null;
+        final date = DateTime.tryParse(point['date']?.toString() ?? '');
+        final quantity = double.tryParse(point['quantity']?.toString() ?? '');
+        if (date == null || quantity == null) return null;
+        dates.add(date);
+        values.add(quantity);
+      }
+    }
+    if (dates.length != 28 ||
+        values.any((value) => !value.isFinite || value < 0)) return null;
+    final first = DateTime.utc(dates.first.year, dates.first.month, dates.first.day);
+    for (var day = 0; day < 28; day++) {
+      final date = dates[day];
+      if (DateTime.utc(date.year, date.month, date.day) !=
+          first.add(Duration(days: day))) return null;
+    }
+    return (start: first, daily: values);
+  }
+
+  Widget _drawerWeeklyChart(List<double> weekly, String unit) {
+    final peak = weekly.fold<double>(0, max);
+    return Container(
+      padding: const EdgeInsets.all(15),
+      decoration: BoxDecoration(border: Border.all(color: _forecastLine),
+        borderRadius: BorderRadius.circular(10)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text('Demand across the saved four-week period · $unit',
+          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700,
+            color: _forecastInk)),
+        const SizedBox(height: 10),
+        SizedBox(height: 150,
+          child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            for (var index = 0; index < 4; index++)
+              Expanded(child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 9),
+                child: Column(mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    Text(_quantity(weekly[index]), style: const TextStyle(
+                      fontSize: 10, color: _forecastMuted)),
+                    const SizedBox(height: 5),
+                    Container(height: peak == 0 ? 3 : max(3,
+                      112 * weekly[index] / peak),
+                      decoration: const BoxDecoration(color: _forecastAccent,
+                        borderRadius: BorderRadius.vertical(
+                          top: Radius.circular(5)))),
+                  ]))),
+          ])),
+        const Divider(height: 1, color: _forecastLine),
+        const SizedBox(height: 7),
+        Row(children: [for (var week = 1; week <= 4; week++)
+          Expanded(child: Text('Week $week', textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 10, color: _forecastMuted)))]),
+      ]),
+    );
+  }
+
+  Widget _buildChartsDrawer() {
+    final page = _snapshotOverview;
+    final saved = <String, List<({DateTime start, List<double> daily})>>{};
+    for (final item in page?.items ?? const <ForecastSnapshotItem>[]) {
+      final series = _drawerSavedSeries(item);
+      if (series != null) saved.putIfAbsent(item.unit, () => []).add(series);
+    }
+    final units = <String>{
+      ..._items.map((item) => item.unit),
+      ...saved.keys,
+    }.where((value) => value.trim().isNotEmpty).toList()..sort();
+    final unit = units.contains(_advancedChartUnit)
+        ? _advancedChartUnit! : saved.keys.firstOrNull ?? units.firstOrNull;
+    final sameUnit = unit == null
+        ? const <({DateTime start, List<double> daily})>[]
+        : saved[unit] ?? const <({DateTime start, List<double> daily})>[];
+    final start = sameUnit.firstOrNull?.start;
+    final aligned = sameUnit.where((series) => series.start == start).toList();
+    final weekly = List<double>.filled(4, 0);
+    for (final series in aligned) {
+      for (var day = 0; day < 28; day++) {
+        weekly[day ~/ 7] += series.daily[day];
+      }
+    }
+    final total = weekly.fold<double>(0, (sum, value) => sum + value);
+    return Column(key: const Key('forecast-charts-panel'),
+      crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        _drawerHeading('ADVANCED · STORE OUTLOOK', 'Charts and model details',
+          'Saved demand trends for products on the current page.'),
+        const SizedBox(height: 20),
+        if (_overviewLoading) const LinearProgressIndicator(
+          color: _forecastAccent),
+        if (_snapshotError != null) ...[
+          _drawerNote(_snapshotError!), const SizedBox(height: 12),
+        ],
+        if (units.length > 1) ...[
+          const Text('Inventory unit', style: TextStyle(fontSize: 12,
+            fontWeight: FontWeight.w700, color: _forecastBody)),
+          const SizedBox(height: 7),
+          AppStyledDropdown<String>(key: const Key('forecast-chart-unit-selector'),
+            value: unit,
+            items: [for (final value in units)
+              DropdownMenuItem(value: value, child: Text(value))],
+            onChanged: (value) {
+              if (value == null) return;
+              _advancedChartUnit = value;
+              _drawerRevision.value++;
+              _snapshotUnit = value;
+              _snapshotSearch = '';
+              _snapshotPageNumber = 1;
+              unawaited(_loadSnapshotOverview());
+            }),
+          const SizedBox(height: 18),
+        ],
+        if (aligned.isEmpty) ...[
+          _drawerNote('No usable saved 28-day demand series is available on this page.'),
+        ] else ...[
+          Row(children: [
+            Expanded(child: _drawerMetric('EXPECTED DEMAND',
+              '${_quantity(total)} $unit')),
+            const SizedBox(width: 9),
+            Expanded(child: _drawerMetric('PRODUCTS INCLUDED',
+              '${aligned.length}')),
+          ]),
+          const SizedBox(height: 8),
+          Text('Forecast starts ${start!.month}/${start.day}/${start.year} · ${_snapshotModelLabel(_selectedModel)}',
+            style: const TextStyle(fontSize: 11, color: _forecastMuted)),
+          const SizedBox(height: 17),
+          _drawerWeeklyChart(weekly, unit!),
+          const SizedBox(height: 20),
+          const Text('How to read this', style: TextStyle(fontSize: 16,
+            fontWeight: FontWeight.w700, color: _forecastInk)),
+          const SizedBox(height: 8),
+          const Text('The bars add saved product demand for matching dates and units. They show expected sales, not a purchase quantity.',
+            style: TextStyle(fontSize: 12, height: 1.5,
+              color: _forecastBody)),
+          if (aligned.length < sameUnit.length) ...[
+            const SizedBox(height: 12),
+            _drawerNote('Some saved forecasts use a different period and are excluded from this chart.'),
+          ],
+        ],
+        const SizedBox(height: 20),
+        _drawerSecondary('Back to advanced forecasting',
+          _ForecastDrawerMode.advanced),
+      ]);
+  }
+
+  void _openAccuracyDrawer() {
+    if (_accuracyProductId == null && _items.isNotEmpty) {
+      _accuracyProductId = _selectedProductId ?? _items.first.id;
+      _accuracyPage = 1;
+    }
+    if (_forecastPanelOpen) {
+      _switchForecastPanel(_ForecastDrawerMode.accuracy);
+    } else {
+      _openForecastPanel(_ForecastDrawerMode.accuracy);
+    }
+    if (_accuracyProductId != null) unawaited(_loadForecastPerformance());
+  }
+
+  void _selectDrawerAccuracyProduct(String productId) {
+    if (productId == _accuracyProductId) return;
+    _performanceGeneration++;
+    _performanceLoadedKey = null;
+    _accuracyProductId = productId;
+    _accuracyPage = 1;
+    _forecastPerformance = null;
+    _forecastPerformanceError = null;
+    _forecastPerformanceLoading = false;
+    _drawerRevision.value++;
+    unawaited(_loadForecastPerformance());
+  }
+
+  Widget _buildAccuracyDrawer() {
+    final report = _forecastPerformance;
+    final verified = report?.verifiedPerformance;
+    final completed = verified?.completed28 ??
+        report?.items.where((item) => item.evaluable).length ?? 0;
+    final total = verified?.totalItems ?? report?.items.length ?? 0;
+    final records = verified?.records
+        .where((item) => item.full28.complete)
+        .toList() ?? <VerifiedForecastRecord>[];
+    records.sort((a, b) => b.start.compareTo(a.start));
+    final latestVerified = records.firstOrNull;
+    final legacy = report?.items.where((item) => item.evaluable).toList();
+    legacy?.sort((a, b) => b.forecastPeriodStart.compareTo(a.forecastPeriodStart));
+    final latestLegacy = legacy?.firstOrNull;
+    final predicted = latestVerified?.full28.predictedTotal ??
+        latestLegacy?.predictedDemand;
+    final actual = latestVerified?.full28.actualTotal ??
+        latestLegacy?.actualCompletedSales;
+    final unit = latestVerified?.unit ?? latestLegacy?.inventoryUnit ?? '';
+    final errorRate = latestVerified?.full28.cumulativeWape ??
+        latestLegacy?.percentageError;
+    return Column(key: const Key('forecast-accuracy-panel'),
+      crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        _drawerHeading('ADVANCED · FORECAST ACCURACY', 'Forecast accuracy',
+          'Compare saved predictions with recorded sales for one product.'),
+        const SizedBox(height: 20),
+        const Text('Product', style: TextStyle(fontSize: 12,
+          fontWeight: FontWeight.w700, color: _forecastBody)),
+        const SizedBox(height: 7),
+        AppStyledDropdown<String>(
+          value: _accuracyProductId,
+          hint: const Text('No product available'),
+          items: [for (final item in _items)
+            DropdownMenuItem(value: item.id, child: Text(item.name))],
+          onChanged: (value) {
+            if (value != null) _selectDrawerAccuracyProduct(value);
+          }),
+        const SizedBox(height: 12),
+        const Text('Forecast model', style: TextStyle(fontSize: 12,
+          fontWeight: FontWeight.w700, color: _forecastBody)),
+        const SizedBox(height: 7),
+        if (!const bool.fromEnvironment('FORECAST_VERIFIED_ACCURACY'))
+          _drawerMetric('OPERATIONAL MODEL', 'LightGBM')
+        else AppStyledDropdown<String>(value: _accuracyModel,
+          items: const [
+            DropdownMenuItem(value: 'lightgbm', child: Text('LightGBM')),
+            DropdownMenuItem(value: 'mean28', child: Text('Mean28')),
+            DropdownMenuItem(value: 'blend', child: Text('Calibrated Blend')),
+            DropdownMenuItem(value: 'seasonal_experimental',
+              child: Text('Seasonal Experimental')),
+          ],
+          onChanged: (value) {
+            if (value == null || value == _accuracyModel) return;
+            _performanceGeneration++;
+            _performanceLoadedKey = null;
+            _accuracyModel = value;
+            _accuracyPage = 1;
+            _forecastPerformance = null;
+            _forecastPerformanceError = null;
+            _forecastPerformanceLoading = false;
+            _drawerRevision.value++;
+            unawaited(_loadForecastPerformance());
+          }),
+        const SizedBox(height: 20),
+        if (_forecastPerformanceLoading) const LinearProgressIndicator(
+          color: _forecastAccent),
+        if (_forecastPerformanceError != null) ...[
+          _drawerNote('Forecast accuracy unavailable. ${_forecastPerformanceError!}'),
+          const SizedBox(height: 10),
+          OutlinedButton(onPressed: () =>
+            unawaited(_loadForecastPerformance(forceRefresh: true)),
+            child: const Text('Retry')),
+        ] else if (report == null && !_forecastPerformanceLoading) ...[
+          _drawerNote(_accuracyProductId == null
+            ? 'Select a product to review forecast accuracy.'
+            : 'No saved accuracy result is available yet.'),
+        ] else if (report != null) ...[
+          Row(children: [
+            Expanded(child: _drawerMetric('SAVED FORECASTS', '$total')),
+            const SizedBox(width: 9),
+            Expanded(child: _drawerMetric('EVALUATED', '$completed')),
+          ]),
+          const SizedBox(height: 18),
+          if (predicted != null && actual != null) ...[
+            const Text('Latest completed period on this page', style: TextStyle(
+              fontSize: 16, fontWeight: FontWeight.w700,
+              color: _forecastInk)),
+            const SizedBox(height: 8),
+            _drawerFact('Predicted demand', '${_quantity(predicted)} $unit'),
+            const Divider(height: 1, color: _forecastLine),
+            _drawerFact('Recorded sales', '${_quantity(actual)} $unit'),
+            if (errorRate != null) ...[
+              const Divider(height: 1, color: _forecastLine),
+              _drawerFact('Forecast error', '${_quantity(errorRate)}%'),
+            ],
+          ] else ...[
+            _drawerNote('No completed forecast period has comparable recorded sales yet.'),
+          ],
+          const SizedBox(height: 18),
+          const Text('How to read this', style: TextStyle(fontSize: 16,
+            fontWeight: FontWeight.w700, color: _forecastInk)),
+          const SizedBox(height: 8),
+          const Text('Accuracy compares a saved forecast with completed sales for the same period. A lower error means the prediction was closer. Missing or incomplete sales cannot establish accuracy.',
+            style: TextStyle(fontSize: 12, height: 1.5,
+              color: _forecastBody)),
+          if (report.limitations.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            _drawerNote(report.limitations.first),
+          ],
+        ],
+        const SizedBox(height: 20),
+        _drawerSecondary('Back to advanced forecasting',
+          _ForecastDrawerMode.advanced),
+      ]);
+  }
+
   Widget _advancedDrawerItem(
     IconData icon,
     String title,
@@ -3523,6 +3824,20 @@ class _ForecastingPageState extends State<ForecastingPage> {
   }
 
   void _openAdvancedSection(_ForecastAdvancedSection section) {
+    if (section == _ForecastAdvancedSection.charts) {
+      if (_forecastPanelOpen) {
+        _switchForecastPanel(_ForecastDrawerMode.charts);
+      } else {
+        _openForecastPanel(_ForecastDrawerMode.charts);
+      }
+      return;
+    }
+    if (section == _ForecastAdvancedSection.accuracy) {
+      _openAccuracyDrawer();
+      return;
+    }
+    if (section == _ForecastAdvancedSection.jobs &&
+        !_localForecastToolsAvailable) return;
     _closeForecastPanel();
     setState(() {
       _advancedSection = section;
@@ -3631,7 +3946,12 @@ class _ForecastingPageState extends State<ForecastingPage> {
       ),
       style: OutlinedButton.styleFrom(
         foregroundColor: _forecastInk,
+        backgroundColor: Colors.white,
+        minimumSize: const Size(0, 40),
+        padding: const EdgeInsets.symmetric(horizontal: 15),
         side: const BorderSide(color: _forecastLine),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+        textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
       ),
     );
   }
@@ -4906,7 +5226,7 @@ class _ForecastingPageState extends State<ForecastingPage> {
     _forecastStatusTimer?.cancel();
     _forecastStatusPolls = 0;
     _pendingForecastJobId = null;
-    _openAdvancedSection(_ForecastAdvancedSection.accuracy);
+    _openAccuracyDrawer();
   }
 
   void _openProductForecast(String productId) {
