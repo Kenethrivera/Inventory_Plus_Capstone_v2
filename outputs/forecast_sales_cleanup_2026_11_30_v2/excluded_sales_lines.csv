@@ -1,0 +1,2 @@
+﻿source_file,source_sheet,source_row,date,source_article,source_unit,unit_normalized,quantity,source_unit_price,source_amount,sku,catalog_name,mapping_status,mapping_method,review_flags,source_note,candidate_skus
+Sales_Categorized_Fixed_v3 (1) (1).xlsx,Nov 2-9,139,2026-11-06,,gallon,gal,1,690,690,,,unresolved,,blank_article|excluded_user_identified_error,"Fixed MM/DD date swap ""2026-06-11"" -> ""2026-11-06""; Receipt No. 0589; Blank article name in source file",

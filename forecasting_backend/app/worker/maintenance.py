@@ -1,13 +1,14 @@
 """Bounded server-only preparation; no personal session and no model execution."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, time
 import logging
 from types import SimpleNamespace
 from uuid import UUID
 
 from app.api.contracts import SessionProfile
 from app.api.job_materialization import ForecastJobMaterializer, MANILA, SupabaseForecastJobRepository
+from app.simulation.business_clock import business_date as selected_business_date, selected_business_date as simulation_origin
 from .repository import SupabaseWorkerRepository
 
 LOG = logging.getLogger("inventory_plus.forecasting.maintenance")
@@ -28,9 +29,11 @@ class MaintenanceRepository(SupabaseForecastJobRepository):
         self.check_scope(location_id)
         if not 1 <= limit <= 25:
             raise ValueError("Maintenance pages must contain 1 to 25 products")
-        if identity.model_key not in {"blend", "lightgbm"}:
-            raise ValueError("Daily maintenance supports only Blend and LightGBM")
-        function = ("forecast_maintenance_page_v1" if identity.model_key == "blend"
+        if identity.model_key not in {"blend", "lightgbm"} and not (
+            simulation_origin() is not None and identity.model_key in {"mean28", "seasonal_experimental"}
+        ):
+            raise ValueError("Maintenance model is not permitted")
+        function = ("forecast_maintenance_page_v1" if identity.model_key != "lightgbm"
                     else "forecast_maintenance_lightgbm_page_v1")
         return self._rpc(function, {
             "p_location_id": location_id, "p_business_date": business_date.isoformat(),
@@ -73,6 +76,13 @@ class MaintenanceInputs(SupabaseWorkerRepository):
     def _rpc(self, function, payload):
         if function == "forecast_worker_daily_demand_v1":
             job = self._maintenance_scope
+            if simulation_origin() is not None and int(job["history_window_days"]) == 1095:
+                return super()._rpc("forecast_simulation_maintenance_demand_v1", {
+                    "p_location_id": job["location_id"],
+                    "p_business_date": job["as_of_business_date"],
+                    "p_history_days": 1095,
+                    "p_offset": payload["p_offset"], "p_limit": payload["p_limit"],
+                })
             return super()._rpc("forecast_maintenance_demand_v1", {
                 "p_location_id": job["location_id"],
                 "p_business_date": job["as_of_business_date"],
@@ -98,7 +108,8 @@ class MaintenanceCatalog:
         frozen = self.inputs.load_frozen_inputs({
             "id": "maintenance", "lease_token": "not-a-worker-lease",
             "product_id": product_id, "location_id": self.location_id,
-            "as_of_at": now.isoformat(), "as_of_business_date": now.astimezone(MANILA).date().isoformat(),
+            "as_of_at": datetime.combine(selected_business_date(now), time.min, MANILA).isoformat(),
+            "as_of_business_date": selected_business_date(now).isoformat(),
             "history_window_days": history_days, "scope_revision_vector": self.fingerprint,
         })
         return SimpleNamespace(history=frozen.history, source_data_as_of=frozen.source_data_as_of)
@@ -108,7 +119,7 @@ def prepare_page(*, repository, inputs, service, identity, location_id, now: dat
                  after=None, limit=10, enqueue=False, product_id=None, initial_only=False):
     """Advance past every inspected product, including failures; never starve later IDs."""
     read_page = repository.initial_page if initial_only else repository.page
-    page = read_page(location_id=location_id, business_date=now.astimezone(MANILA).date(),
+    page = read_page(location_id=location_id, business_date=selected_business_date(now),
                            identity=identity, after=after, limit=limit)
     rows = page["items"]
     coverage = {state: int(page["coverage"].get(state, 0)) for state in

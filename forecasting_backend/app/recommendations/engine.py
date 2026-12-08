@@ -38,6 +38,7 @@ class RecommendationEngine:
         recommendation_at: datetime,
         conversions: Iterable[UnitConversion] = (),
         manual_demand: ManualDemandEstimate | None = None,
+        source_reference_at: datetime | None = None,
     ) -> RecommendationResult:
         warnings: list[str] = []
         explanations: list[str] = []
@@ -92,7 +93,7 @@ class RecommendationEngine:
         )
         self._check_age(
             forecast.source_data_as_of,
-            recommendation_at,
+            source_reference_at or recommendation_at,
             policy.max_forecast_age,
             "forecast_source_data",
             review,

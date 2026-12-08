@@ -38,6 +38,7 @@ from app.forecasting.execution import DemandForecastExecutor
 from app.forecasting.series import prepare_history
 from app.performance_diagnostics import log_event, log_duration, start_timer
 from app.seasonality import PhilippineSeasonResolver
+from app.simulation.business_clock import business_date as selected_business_date
 
 
 BUSINESS_TIMEZONE = "Asia/Manila"
@@ -390,7 +391,7 @@ class ForecastJobMaterializer:
             raise PermissionError("Forecast job bootstrap is restricted to Admin profiles")
         if now.tzinfo is None:
             raise ValueError("bootstrap time must include a timezone")
-        business_date = now.astimezone(MANILA).date()
+        business_date = selected_business_date(now)
         as_of_at = datetime.combine(business_date, time.min, MANILA)
         active_product_ids = self._catalog.list_active_products(
             profile=profile, session_token=session_token

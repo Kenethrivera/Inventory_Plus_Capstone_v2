@@ -57,6 +57,7 @@ def main() -> int:
     parser.add_argument("--max-products", type=int, default=10)
     parser.add_argument("--max-pages", type=int, default=1)
     parser.add_argument("--product-id")
+    parser.add_argument("--model", choices=("blend", "lightgbm", "mean28", "seasonal_experimental"), default="blend")
     parser.add_argument("--daily-policy", action="store_true",
                         help="Stage 6B: 03:00 Manila daily sweep plus prompt initial-product lane")
     parser.add_argument("--restock-lightgbm", action="store_true",
@@ -80,6 +81,8 @@ def main() -> int:
         parser.error("Use either daily policy or the explicit single-product path")
     if args.restock_lightgbm and not args.daily_policy:
         parser.error("--restock-lightgbm requires --daily-policy")
+    if args.daily_policy and args.model != "blend":
+        parser.error("Daily policy uses the existing Blend and optional LightGBM lanes")
     location = str(UUID(args.location_id))
     product = str(UUID(args.product_id)) if args.product_id else None
     allowed = [x.strip() for x in os.getenv("FORECAST_MAINTENANCE_LOCATIONS", "").split(",") if x.strip()]
@@ -92,7 +95,7 @@ def main() -> int:
     repository.check_scope(location)
     inputs = MaintenanceInputs(**kwargs)
     service = ForecastAnalysisService(adapter=object())
-    identity = forecast_model_identity(service)
+    identity = forecast_model_identity(service, args.model)
     lightgbm_identity = (forecast_model_identity(service, "lightgbm")
                          if args.restock_lightgbm else None)
     stop = Event()
@@ -101,7 +104,8 @@ def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     state_path = Path(args.state_file or (
         ".runtime/forecast-daily-policy.json" if args.daily_policy
-        else ".runtime/forecast-maintenance.json"
+        else ".runtime/forecast-maintenance.json" if args.model == "blend"
+        else f".runtime/forecast-maintenance-{args.model}.json"
     )).resolve()
     try:
         with exclusive_state(state_path):

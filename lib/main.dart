@@ -38,9 +38,19 @@ Future<void> main() async {
     //   anonKey: const String.fromEnvironment('SUPABASE_ANON_KEY'),
     // );
 
+    const simulationUrl = String.fromEnvironment('SIMULATION_SUPABASE_URL');
+    const simulationKey = String.fromEnvironment('SIMULATION_SUPABASE_ANON_KEY');
+    if (simulationUrl.isNotEmpty &&
+        Uri.tryParse(simulationUrl)?.host !=
+            'skhguhocqjdhtsplncri.supabase.co') {
+      throw StateError('Simulation launch requires the simulation project');
+    }
+    if (simulationUrl.isNotEmpty && simulationKey.isEmpty) {
+      throw StateError('Simulation launch requires its anon key');
+    }
     await Supabase.initialize(
-      url: dotenv.env['SUPABASE_URL']!,
-      anonKey: dotenv.env['SUPABASE_ANON_KEY']!,
+      url: simulationUrl.isNotEmpty ? simulationUrl : dotenv.env['SUPABASE_URL']!,
+      anonKey: simulationUrl.isNotEmpty ? simulationKey : dotenv.env['SUPABASE_ANON_KEY']!,
     );
     if (kDebugMode) {
       debugPrint(

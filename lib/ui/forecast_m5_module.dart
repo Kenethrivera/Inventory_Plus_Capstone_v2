@@ -174,16 +174,16 @@ class _M5ModulePageState extends State<_M5ModulePage> {
         onViewForecastAccuracy: () => setState(() => _view = _ForecastingView.tracking),
         emptyMessage: 'Run the benchmark to display forecast results.');
 
-  Widget _picker() => DropdownButtonFormField<String>(
-    key: ValueKey(_selected), value: _selected, isExpanded: true,
+  Widget _picker() => AppStyledDropdown<String>(
+    key: ValueKey(_selected), value: _selected,
     decoration: const InputDecoration(labelText: 'Product / evaluation case', border: OutlineInputBorder(), isDense: true),
     items: _catalog.map((r) => DropdownMenuItem<String>(value: _id(r),
       child: Text('${_label(r)} · ${r['demand_stratum']}', overflow: TextOverflow.ellipsis))).toList(),
     onChanged: _busy ? null : (id) => setState(() => _selected = id),
   );
-  Widget _method() => DropdownButton<String>(value: _model,
+  Widget _method() => SizedBox(width: 210, child: AppStyledDropdown<String>(value: _model,
     items: <String, String>{'mean28':'Mean28','lightgbm':'LightGBM','calibrated_blend':'Calibrated Blend', if (!_stage && _profile == 'deployed') 'seasonal_experimental':'Seasonal Experimental'}.entries.map((e) => DropdownMenuItem(value: e.key, child: Text(e.value))).toList(),
-    onChanged: _busy || _loading ? null : (v) { if (v != null) setState(() { _model = v; _error = null; }); });
+    onChanged: _busy || _loading ? null : (v) { if (v != null) setState(() { _model = v; _error = null; }); }));
   void _changeDataset(String v) {
     if (v == _dataset || _busy || _loading) return;
     setState(() {
@@ -194,8 +194,8 @@ class _M5ModulePageState extends State<_M5ModulePage> {
     unawaited(_load());
   }
   Widget _experimentControls() => Wrap(spacing: 16, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-    DropdownButton<String>(value: _dataset, items: const [DropdownMenuItem(value: 'm5', child: Text('Walmart M5 · observed sales')), DropdownMenuItem(value: 'stage6a', child: Text('Stage 6A · manuscript dataset'))], onChanged: _busy || _loading ? null : (v) { if (v != null) _changeDataset(v); }),
-    DropdownButton<String>(value: _profile, items: const [DropdownMenuItem(value: 'deployed', child: Text('Deployed configuration')), DropdownMenuItem(value: 'manuscript', child: Text('Manuscript configuration'))], onChanged: _busy || _loading ? null : (v) { if (v != null) setState(() { _profile = v; _error = null; if (_model == 'seasonal_experimental' && v == 'manuscript') _model = 'lightgbm'; }); }),
+    SizedBox(width: 240, child: AppStyledDropdown<String>(value: _dataset, items: const [DropdownMenuItem(value: 'm5', child: Text('Walmart M5 · observed sales')), DropdownMenuItem(value: 'stage6a', child: Text('Stage 6A · manuscript dataset'))], onChanged: _busy || _loading ? null : (v) { if (v != null) _changeDataset(v); })),
+    SizedBox(width: 220, child: AppStyledDropdown<String>(value: _profile, items: const [DropdownMenuItem(value: 'deployed', child: Text('Deployed configuration')), DropdownMenuItem(value: 'manuscript', child: Text('Manuscript configuration'))], onChanged: _busy || _loading ? null : (v) { if (v != null) setState(() { _profile = v; _error = null; if (_model == 'seasonal_experimental' && v == 'manuscript') _model = 'lightgbm'; }); })),
   ]);
   Widget _runSelected() => FilledButton(onPressed: _busy || _loading || _selected == null ? null :
     () => unawaited(_run([_selected!], rerun: true)), child: Text(_result == null ? 'Run forecast' : 'Run again'));
@@ -205,9 +205,9 @@ class _M5ModulePageState extends State<_M5ModulePage> {
   Widget _scopeControls() => Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
     SizedBox(width: 220, child: TextFormField(key: ValueKey(_dataset), initialValue: _query, onChanged: (v) => setState(() { _query = v; _tablePage = 0; }),
       decoration: const InputDecoration(prefixIcon: Icon(LucideIcons.search, size: 17), hintText: 'Search benchmark products', isDense: true, border: OutlineInputBorder()))),
-    DropdownButton<String>(value: _category, items: ['All categories', ...(_catalog.map((r) => r['category'].toString()).toSet().toList()..sort())]
-        .map((v) => DropdownMenuItem(value: v, child: Text(v))).toList(), onChanged: (v) { if (v != null) setState(() { _category = v; _tablePage = 0; }); }),
-    if (_stage) DropdownButton<String>(value: _origin, items: ['All cutoffs', '2025-08-13', '2025-10-08', '2025-12-03'].map((v) => DropdownMenuItem(value: v, child: Text(v))).toList(), onChanged: (v) { if (v != null) setState(() { _origin = v; _tablePage = 0; }); }),
+    SizedBox(width: 180, child: AppStyledDropdown<String>(value: _category, items: ['All categories', ...(_catalog.map((r) => r['category'].toString()).toSet().toList()..sort())]
+        .map((v) => DropdownMenuItem(value: v, child: Text(v))).toList(), onChanged: (v) { if (v != null) setState(() { _category = v; _tablePage = 0; }); })),
+    if (_stage) SizedBox(width: 170, child: AppStyledDropdown<String>(value: _origin, items: ['All cutoffs', '2025-08-13', '2025-10-08', '2025-12-03'].map((v) => DropdownMenuItem(value: v, child: Text(v))).toList(), onChanged: (v) { if (v != null) setState(() { _origin = v; _tablePage = 0; }); })),
   ]);
 
   Widget _table({required bool accuracy}) {
@@ -328,7 +328,9 @@ class _M5ModulePageState extends State<_M5ModulePage> {
           Row(children: [const Expanded(child: Text('Forecasting & Restocking', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w600, color: _forecastInk))),
             IconButton(tooltip: 'Reload benchmark catalog', onPressed: _busy || _loading ? null : _load, icon: const Icon(LucideIcons.refreshCw, color: _forecastAccent))]),
           const Text('Historical research simulation · Reproduction and external validation', style: TextStyle(color: _forecastMuted)), const SizedBox(height: 20),
-          _ForecastViewNavigation(selected: _view, onSelected: (v) => setState(() => _view = v)),
+          _ForecastViewNavigation(selected: _view,
+            legacyAllViews: true,
+            onSelected: (v) => setState(() => _view = v)),
           const SizedBox(height: 16),
           _Card(title: 'Benchmark dataset and configuration', icon: LucideIcons.info, children: [
             _experimentControls(),

@@ -61,6 +61,8 @@ from .recommendation_persistence import (
 )
 from .snapshot_reads import ForecastSnapshotReadRepository
 from .snapshot_guidance import current_stock_analysis
+from .simulation_recommendation import enabled_for as simulation_recommendation_enabled
+from .simulation_recommendation import trusted_saved_recommendation
 from .restock_priorities import StoreRestockPriorityReader
 from .service import ForecastAnalysisService
 from .research_reports import SeasonalLearningReportService
@@ -133,6 +135,7 @@ class ClassificationRequest(BaseModel):
 class RecommendationSnapshotRequest(BaseModel):
     request_id: UUID
     location_id: str | None = None
+    forecast_result_id: UUID | None = None
     forecast_model: Literal["lightgbm"]
     forecast_version: Literal["1"]
     training_history_days: Literal[365]
@@ -276,7 +279,16 @@ def create_app(
                     )
         return selected_gemini_classifier
 
-    now = clock or (lambda: datetime.now(timezone.utc))
+    from app.simulation.business_clock import selected_business_date, business_date
+    def _api_clock() -> datetime:
+        real_now = datetime.now(timezone.utc)
+        origin = selected_business_date()
+        if origin is None:
+            return real_now
+        from datetime import time
+        from app.api.job_materialization import MANILA
+        return datetime.combine(business_date(real_now), time.min, MANILA)
+    now = clock or _api_clock
     restock_priority_reader = (
         StoreRestockPriorityReader(
             snapshots=snapshot_repository, adapter=selected_adapter, service=service,
@@ -685,16 +697,24 @@ def create_app(
                                 "date": actual.business_date.isoformat(),
                                 "quantity": str(actual.quantity),
                             })
+                    from app.simulation.business_clock import selected_business_date
+                    verified_simulation_days = (
+                        profile.location_id == "5720f8c6-63e4-4422-924c-f12e096dcebb"
+                        and selected_business_date() == date(2025, 9, 11)
+                        and period_start.date() == date(2025, 8, 14)
+                        and isinstance(result.get("sales_history_coverage"), dict)
+                        and result["sales_history_coverage"].get("sales_evidence_complete") is True
+                    )
                     for product_id, observed in actual_by_product.items():
-                        if not observed:
+                        if not observed and not verified_simulation_days:
                             continue
                         by_date = {item["date"]: item["quantity"] for item in observed}
-                        first_observed = min(by_date)
+                        first_observed = min(by_date) if by_date else None
                         complete_series = []
                         for offset in range(28):
                             business_date = period_start.date() + timedelta(days=offset)
                             date_text = business_date.isoformat()
-                            if date_text >= first_observed:
+                            if verified_simulation_days or (first_observed is not None and date_text >= first_observed):
                                 complete_series.append({
                                     "date": date_text,
                                     "quantity": by_date.get(date_text, "0"),
@@ -871,6 +891,54 @@ def create_app(
                 item["actual_sales"] = []
                 groups.setdefault((start, min(end, today)), []).append(item)
             for (start, through), items in groups.items():
+                # The ordinary demand RPC emits only days with completed orders.
+                # The frozen simulation has independently verified zero-sale days,
+                # so monitoring must use the same coverage-aware read as Accuracy.
+                if (profile.location_id == "5720f8c6-63e4-4422-924c-f12e096dcebb"
+                    and today == date(2025, 9, 11)
+                    and start == date(2025, 8, 14)
+                    and through == date(2025, 9, 10)):
+                    try:
+                        verified = snapshot_repository.verified_simulation_monitoring_sales(
+                            session_token=token, location_id=profile.location_id,
+                            product_ids=[str(item["product_id"]) for item in items],
+                            start_date=start.isoformat(),
+                            end_date_exclusive=(through + timedelta(days=1)).isoformat(),
+                        )
+                        for item in items:
+                            product_id = str(item["product_id"])
+                            evidence = verified[product_id]
+                            if (str(evidence.get("unit", "")).strip().casefold() !=
+                                str(item["inventory_unit"]).strip().casefold()):
+                                raise DataUnavailableError("Verified sales unit is incompatible")
+                            rows = evidence["rows"]
+                            if len(rows) != 28:
+                                raise DataUnavailableError("Verified sales period is incomplete")
+                            actual = []
+                            for index, row in enumerate(rows):
+                                day = start + timedelta(days=index)
+                                if (not isinstance(row, dict)
+                                    or row.get("business_date") != day.isoformat()
+                                    or row.get("location_id") != profile.location_id
+                                    or row.get("product_id") != product_id
+                                    or str(row.get("unit", "")).strip().casefold() !=
+                                       str(item["inventory_unit"]).strip().casefold()):
+                                    raise DataUnavailableError("Verified sales day has the wrong scope")
+                                if row.get("quantity") is None:
+                                    continue  # Unverified remains unavailable on the graph.
+                                quantity = Decimal(str(row["quantity"]))
+                                if not quantity.is_finite() or quantity < 0:
+                                    raise DataUnavailableError("Verified sales quantity is invalid")
+                                actual.append({"date": day.isoformat(),
+                                               "quantity": str(quantity), "partial": False})
+                            item["actual_sales"] = actual
+                            item["actual_sales_classification"] = "simulation"
+                    except (DataUnavailableError, httpx.HTTPError, ValueError,
+                            KeyError, TypeError, ArithmeticError):
+                        for item in items:
+                            item["actual_sales"] = []
+                            item["actual_sales_error"] = "Verified simulation sales are temporarily unavailable."
+                    continue
                 try:
                     reader = (getattr(selected_adapter, "load_daily_demand_fresh", None)
                               if request.refresh_actual_sales else None) or selected_adapter.load_daily_demand
@@ -1488,6 +1556,12 @@ def create_app(
             except ValueError as error:
                 raise ValueError("product_id must be a UUID") from error
 
+            simulation = simulation_recommendation_enabled(profile.location_id)
+            if simulation and (request.forecast_result_id is None or snapshot_repository is None):
+                raise ValueError("A current saved forecast result is required in simulation mode")
+            if not simulation and request.forecast_result_id is not None:
+                raise ValueError("Saved-result persistence is limited to the authorized simulation")
+
             existing = persistence.snapshot_by_request(
                 session_token=token,
                 request_id=request.request_id,
@@ -1498,23 +1572,38 @@ def create_app(
                     request=request,
                     product_id=product_id,
                     location_id=profile.location_id,
+                    forecast_result_id=request.forecast_result_id,
                 )
                 return _existing_snapshot_response(existing)
 
             request_now = now()
             _validate_new_snapshot_freshness(request, request_now)
-            trusted = service.trusted_preliminary_snapshot(
-                session_token=token,
-                requested_location_id=request.location_id,
-                product_id=product_id,
-                forecast_generated_at=request.forecast_generated_at,
-            )
+            if simulation:
+                trusted = trusted_saved_recommendation(
+                    snapshots=snapshot_repository, adapter=selected_adapter,
+                    service=service, profile=profile, session_token=token,
+                    product_id=product_id, result_id=request.forecast_result_id,
+                    now=request_now,
+                )
+            else:
+                trusted = service.trusted_preliminary_snapshot(
+                    session_token=token,
+                    requested_location_id=request.location_id,
+                    product_id=product_id,
+                    forecast_generated_at=request.forecast_generated_at,
+                )
             _verify_trusted_snapshot(request=request, trusted=trusted)
-            saved = persistence.save_snapshot(
-                session_token=token,
-                request_id=request.request_id,
-                snapshot=trusted,
-            )
+            if simulation:
+                saved = persistence.save_simulation_snapshot(
+                    session_token=token, request_id=request.request_id,
+                    result_id=request.forecast_result_id, snapshot=trusted,
+                )
+            else:
+                saved = persistence.save_snapshot(
+                    session_token=token,
+                    request_id=request.request_id,
+                    snapshot=trusted,
+                )
             return _trusted_snapshot_response(
                 request_id=request.request_id,
                 snapshot=trusted,
@@ -1808,10 +1897,13 @@ def create_app(
 
     @app.get("/v1/forecasting/forecast-performance")
     def forecast_performance_monitoring(
-        product_id: str,
+        product_id: str | None = None,
         location_id: str | None = None,
+        model: str = Query(default="lightgbm"),
         authorization: str | None = Header(default=None),
         performance_version: int = Query(default=1, ge=1, le=2),
+        page: int = Query(default=1, ge=1),
+        page_size: int = Query(default=20, ge=1, le=50),
     ) -> dict[str, object]:
         """Compare saved predictions with completed sales; never writes data."""
         token = _bearer_token(authorization)
@@ -1820,7 +1912,6 @@ def create_app(
                 session_token=token,
                 requested_location_id=location_id,
             )
-            parsed_product_id = UUID(product_id)
             if performance_version == 2:
                 from .forecast_performance_v2 import (
                     ForecastPerformanceV2,
@@ -1831,9 +1922,16 @@ def create_app(
                 return ForecastPerformanceV2(configured).evaluate(
                     profile=profile,
                     session_token=token,
-                    product_id=str(parsed_product_id),
+                    product_id=str(UUID(product_id)) if product_id else None,
                     now=now(),
+                    catalog=selected_adapter,
+                    page=page,
+                    page_size=page_size,
+                    model_key=model,
                 )
+            if product_id is None:
+                raise ValueError('product_id is required for forecast performance version 1')
+            parsed_product_id = UUID(product_id)
             rows = recommendation_tracking_source().tracking(
                 session_token=token,
                 product_id=parsed_product_id,
@@ -1998,7 +2096,13 @@ def _verify_existing_snapshot(
     request: RecommendationSnapshotRequest,
     product_id: str,
     location_id: str,
+    forecast_result_id: UUID | None = None,
 ) -> None:
+    if (forecast_result_id is not None and
+            str(existing.get("simulation_forecast_result_id")) != str(forecast_result_id)):
+        raise RecommendationConflictError(
+            "Saved recommendation belongs to a different forecast result"
+        )
     try:
         comparisons = (
             (str(existing["request_id"]), str(request.request_id)),

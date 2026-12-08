@@ -3,8 +3,14 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show rootBundle;
+import 'package:flutter/foundation.dart' show kDebugMode, kIsWeb;
+import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:crypto/crypto.dart';
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
+import 'package:printing/printing.dart';
 
 import '../data/ai_insights_service.dart';
 import '../data/inventory.dart';
@@ -17,12 +23,15 @@ import '../services/forecasting_performance_diagnostics.dart';
 import 'forecast_jobs_view.dart';
 import 'complete_simulation_page.dart';
 import 'widgets/app_toast.dart';
+import 'widgets/app_styled_dropdown.dart';
 import '../services/verified_forecast_performance.dart';
 part 'widgets/verified_accuracy_table.dart';
 
 part 'forecast_overview_modals.dart';
 part 'restock_decision_support.dart';
 part 'forecast_m5_module.dart';
+part 'forecast_decision_matrix.dart';
+part 'forecast_restock_board.dart';
 
 const _forecastInk = Color(0xFF1C1917);
 const _forecastBody = Color(0xFF44403C);
@@ -57,7 +66,6 @@ const bool _forecastAccuracyDemoEnabled = bool.fromEnvironment(
 );
 // FORECAST_ACCURACY_DEMO_END
 
-
 // FORECAST_OVERVIEW_DEMO_START
 // TEMPORARY UI PROTOTYPE FOR CHAPTER 4 SCREENSHOT ONLY.
 // Sales History Coverage is HARD-CODED when this flag is enabled.
@@ -71,19 +79,46 @@ const bool _forecastOverviewDemoEnabled = bool.fromEnvironment(
 );
 // FORECAST_OVERVIEW_DEMO_END
 
-
 // Selection policy only: numerical forecasting and job identity stay server-side.
 List<ForecastSnapshotItem> reactiveForecastCandidates(
-    List<ForecastSnapshotItem> rows, {required String model, required String? locationId}) {
-  if (!const {'mean28', 'lightgbm', 'seasonal_experimental'}.contains(model)) return const [];
-  final scoped = rows.where((item) => item.locationId == locationId).toList(growable: false);
-  return scoped.where((item) =>
-      (item.status == 'stale' || item.status == 'no_forecast') &&
-      !const {'queued', 'running', 'failed', 'cancelled', 'superseded'}.contains(item.job['status']))
-      .take(model == 'seasonal_experimental' ? 1 : 5).toList(growable: false);
+  List<ForecastSnapshotItem> rows, {
+  required String model,
+  required String? locationId,
+}) {
+  if (!const {'mean28', 'lightgbm', 'seasonal_experimental'}.contains(model))
+    return const [];
+  final scoped = rows
+      .where((item) => item.locationId == locationId)
+      .toList(growable: false);
+  return scoped
+      .where(
+        (item) =>
+            (item.status == 'stale' || item.status == 'no_forecast') &&
+            !const {
+              'queued',
+              'running',
+              'failed',
+              'cancelled',
+              'superseded',
+            }.contains(item.job['status']),
+      )
+      .take(model == 'seasonal_experimental' ? 1 : 5)
+      .toList(growable: false);
 }
 
 enum _ForecastingView { overview, product, tracking, jobs }
+
+enum _ForecastAdvancedSection { charts, product, accuracy, jobs }
+
+enum _ForecastDrawerMode {
+  advanced,
+  product,
+  review,
+  productAdvanced,
+  productForecast,
+  modelComparison,
+  guide,
+}
 
 enum _TrackingSection { records, accuracy }
 
@@ -114,19 +149,19 @@ class _CachedForecastAnalysis {
 
 extension on _ForecastingView {
   String get label => switch (this) {
-    _ForecastingView.overview => 'Overview',
-    _ForecastingView.product => 'Product Forecast',
-    _ForecastingView.tracking => 'Tracking & Accuracy',
-    _ForecastingView.jobs => 'Forecast Jobs',
+    _ForecastingView.overview => 'What to restock',
+    _ForecastingView.product => 'Product details',
+    _ForecastingView.tracking => 'Decisions & receipts',
+    _ForecastingView.jobs => 'Advanced',
   };
 
   String get description => switch (this) {
     _ForecastingView.overview =>
-      'Store-wide demand outlook and evidence-backed planning priorities.',
+      'Product purchase decisions and restock priorities.',
     _ForecastingView.product =>
       'Future demand and owner-facing restocking guidance for one product.',
     _ForecastingView.tracking =>
-      'Saved restock records and completed forecast performance.',
+      'Saved restock decisions, matched receipts, and follow-up.',
     _ForecastingView.jobs => 'Monitor current and historical forecast jobs.',
   };
 }
@@ -153,7 +188,6 @@ class ForecastingPage extends StatefulWidget {
 }
 
 class _ForecastingPageState extends State<ForecastingPage> {
-  static final Set<String> _restockGuideSeenSessions = <String>{};
   // Page loading always reads saved forecasts. The synchronous API remains
   // available to explicit compatibility clients, never to widget lifecycle.
   bool get _useSavedForecasts => true;
@@ -170,13 +204,22 @@ class _ForecastingPageState extends State<ForecastingPage> {
   ForecastingApiService? _environmentApi;
   List<InventoryItem> _items = const <InventoryItem>[];
   _ForecastingView _selectedView = _ForecastingView.overview;
+  bool _forecastPanelOpen = false;
+  bool _showAllProducts = false;
+  _ForecastAdvancedSection _advancedSection = _ForecastAdvancedSection.charts;
+  _ForecastDrawerMode _drawerMode = _ForecastDrawerMode.advanced;
+  final ValueNotifier<int> _drawerRevision = ValueNotifier<int>(0);
+  final ScrollController _drawerScrollController = ScrollController();
   bool _historicalEvaluationMode = false;
   int _historicalRefresh = 0;
 
   void _setHistoricalEvaluationMode(bool enabled) {
     if (enabled == _historicalEvaluationMode) return;
     if (enabled && _api() is! FrozenReceiptEvaluationService) {
-      AppToast.error(context, 'Frozen evaluation is unavailable for this API client.');
+      AppToast.error(
+        context,
+        'Frozen evaluation is unavailable for this API client.',
+      );
       return;
     }
     _ForecastDefinition.dismissOpen();
@@ -194,6 +237,17 @@ class _ForecastingPageState extends State<ForecastingPage> {
   String? _selectedProductId;
   Map<String, dynamic>? _productMonitoringCycle;
   Map<String, Map<String, dynamic>> _overviewMonitoringCycles = const {};
+  final Map<String, List<Map<String, dynamic>>> _verifiedHistoricalSalesCache =
+      {};
+  final Map<String, ({ForecastSnapshotPage page, DateTime loadedAt})>
+  _overviewModelCache = {};
+  final Map<
+    String,
+    ({Map<String, Map<String, dynamic>> cycles, DateTime loadedAt})
+  >
+  _overviewMonitoringModelCache = {};
+  bool get _overviewModelCacheEnabled =>
+      completeSimulationAllowed(widget.controller);
   String? _productMonitoringError;
   String? _overviewMonitoringError;
   bool _productMonitoringLoading = false;
@@ -244,21 +298,37 @@ class _ForecastingPageState extends State<ForecastingPage> {
   DateTime? _snapshotOverviewLoadedAt;
   DateTime? _snapshotProductLoadedAt;
 
+  bool get _productForecastActive =>
+      _selectedView == _ForecastingView.product ||
+      (_selectedView == _ForecastingView.jobs &&
+          _advancedSection == _ForecastAdvancedSection.product);
+
+  bool get _overviewForecastActive =>
+      _selectedView == _ForecastingView.overview ||
+      (_selectedView == _ForecastingView.jobs &&
+          _advancedSection == _ForecastAdvancedSection.charts);
+
   void _scheduleForecastStatus(ForecastSnapshotItem item) {
     _forecastStatusTimer?.cancel();
     final status = item.job['status'];
-    final awaitingSubmittedJob = _pendingForecastJobId != null &&
+    final awaitingSubmittedJob =
+        _pendingForecastJobId != null &&
         item.job['job_id']?.toString() != _pendingForecastJobId;
-    if (_forecastStatusPolls <= 0 || (!awaitingSubmittedJob &&
-        (item.status == 'completed' || (status != 'queued' && status != 'running')))) {
+    if (_forecastStatusPolls <= 0 ||
+        (!awaitingSubmittedJob &&
+            (item.status == 'completed' ||
+                (status != 'queued' && status != 'running')))) {
       _pendingForecastJobId = null;
       return;
     }
     final product = _selectedProductId;
     final model = _selectedModel;
     _forecastStatusTimer = Timer(const Duration(seconds: 5), () {
-      if (!mounted || !widget.isActive || _selectedView != _ForecastingView.product ||
-          product != _selectedProductId || model != _selectedModel) {
+      if (!mounted ||
+          !widget.isActive ||
+          !_productForecastActive ||
+          product != _selectedProductId ||
+          model != _selectedModel) {
         return;
       }
       _forecastStatusPolls--;
@@ -272,53 +342,90 @@ class _ForecastingPageState extends State<ForecastingPage> {
   final Set<String> _reactiveRequests = {};
   String? _reactiveMessage;
 
-  Future<void> _reactivelyPrepare(List<ForecastSnapshotItem> rows,
-      {required bool overview}) async {
+  Future<void> _reactivelyPrepare(
+    List<ForecastSnapshotItem> rows, {
+    required bool overview,
+  }) async {
     if (_historicalEvaluationMode) return;
     final model = _selectedModel;
     if (model == 'blend' || model == 'calibrated_blend') return;
     final location = widget.controller.activeLocationId;
     final session = _currentSessionDigest();
-    final selection = overview ? _snapshotOverviewRequestKey : _snapshotProductRequestKey;
+    final selection = overview
+        ? _snapshotOverviewRequestKey
+        : _snapshotProductRequestKey;
     final view = _selectedView;
-    bool stillSelected() => mounted && widget.isActive && !_historicalEvaluationMode && view == _selectedView &&
-        model == _selectedModel && session == _currentSessionDigest() &&
+    bool stillSelected() =>
+        mounted &&
+        widget.isActive &&
+        !_historicalEvaluationMode &&
+        view == _selectedView &&
+        model == _selectedModel &&
+        session == _currentSessionDigest() &&
         location == widget.controller.activeLocationId &&
-        selection == (overview ? _snapshotOverviewRequestKey : _snapshotProductRequestKey);
-    final candidates = reactiveForecastCandidates(rows, model: model, locationId: location);
+        selection ==
+            (overview
+                ? _snapshotOverviewRequestKey
+                : _snapshotProductRequestKey);
+    final candidates = reactiveForecastCandidates(
+      rows,
+      model: model,
+      locationId: location,
+    );
     var prepared = false;
     for (final item in candidates) {
       if (!stillSelected()) break;
-      final day = DateTime.now().toUtc().add(const Duration(hours: 8)).toIso8601String().substring(0, 10);
-      final key = '$location|$session|$model|${item.productId}|$day|${item.snapshot?['result_id']}';
+      final day = _manilaToday().toIso8601String().substring(0, 10);
+      final key =
+          '$location|$session|$model|${item.productId}|$day|${item.snapshot?['result_id']}';
       if (!_reactiveRequests.add(key)) continue;
-      if (_reactiveRequests.length > 200) _reactiveRequests.remove(_reactiveRequests.first);
+      if (_reactiveRequests.length > 200)
+        _reactiveRequests.remove(_reactiveRequests.first);
       try {
-        final report = await _api().prepareForecast(productId: item.productId,
-          sessionToken: widget.controller.currentSessionToken, model: model);
+        final report = await _api().prepareForecast(
+          productId: item.productId,
+          sessionToken: widget.controller.currentSessionToken,
+          model: model,
+        );
         if (!stillSelected()) return;
-        final jobs = (report['jobs'] as List?)?.whereType<Map>() ?? const <Map>[];
-        final terminal = jobs.any((job) =>
-            const {'failed', 'cancelled', 'superseded'}.contains(job['status']));
-        final queued = (report['queued'] as num? ?? 0) > 0 ||
-            jobs.any((job) => const {'queued', 'running'}.contains(job['status']));
+        final jobs =
+            (report['jobs'] as List?)?.whereType<Map>() ?? const <Map>[];
+        final terminal = jobs.any(
+          (job) => const {
+            'failed',
+            'cancelled',
+            'superseded',
+          }.contains(job['status']),
+        );
+        final queued =
+            (report['queued'] as num? ?? 0) > 0 ||
+            jobs.any(
+              (job) => const {'queued', 'running'}.contains(job['status']),
+            );
         final available = jobs.any((job) => job['status'] == 'succeeded');
         prepared = prepared || queued || available;
         if (terminal) {
-          setState(() => _reactiveMessage =
-              'This forecast job ended without a result. Refresh checks status; an authorized operator must review recovery.');
+          setState(
+            () => _reactiveMessage =
+                'This forecast job ended without a result. Refresh checks status; an authorized operator must review recovery.',
+          );
         } else if (!queued && (report['duplicate'] as num? ?? 0) == 0) {
           _reactiveRequests.remove(key);
-          setState(() => _reactiveMessage =
-              'Forecast preparation did not queue this product. Review its inputs and preparation diagnostics.');
+          setState(
+            () => _reactiveMessage =
+                'Forecast preparation did not queue this product. Review its inputs and preparation diagnostics.',
+          );
         }
       } on ForecastApiException catch (error) {
         _reactiveRequests.remove(key);
         if (stillSelected()) setState(() => _reactiveMessage = error.message);
       } catch (_) {
         _reactiveRequests.remove(key);
-        if (stillSelected()) setState(() => _reactiveMessage =
-            'Forecast preparation is unavailable. Refresh to check saved results.');
+        if (stillSelected())
+          setState(
+            () => _reactiveMessage =
+                'Forecast preparation is unavailable. Refresh to check saved results.',
+          );
       }
     }
     if (!stillSelected() || !prepared) return;
@@ -329,21 +436,29 @@ class _ForecastingPageState extends State<ForecastingPage> {
       _forecastStatusPolls = model == 'seasonal_experimental' ? 120 : 60;
       _forecastStatusTimer?.cancel();
       _forecastStatusTimer = Timer(const Duration(seconds: 5), () {
-        if (stillSelected()) unawaited(_loadAnalysis(forceRefresh: true, statusPoll: true));
+        if (stillSelected())
+          unawaited(_loadAnalysis(forceRefresh: true, statusPoll: true));
       });
     }
   }
 
   void _scheduleOverviewStatus({bool force = false}) {
     _overviewStatusTimer?.cancel();
-    if (_selectedView == _ForecastingView.jobs) return;
+    if (!_overviewForecastActive) return;
     final rows = _snapshotOverview?.items ?? const <ForecastSnapshotItem>[];
-    if (!force && !rows.any((row) => const {'queued', 'running'}.contains(row.job['status']))) return;
+    if (!force &&
+        !rows.any(
+          (row) => const {'queued', 'running'}.contains(row.job['status']),
+        ))
+      return;
     if (_overviewStatusPolls <= 0) return;
     final key = _snapshotOverviewRequestKey;
     _overviewStatusTimer = Timer(const Duration(seconds: 15), () {
-      if (!mounted || !widget.isActive || _selectedView != _ForecastingView.overview ||
-          key != _snapshotOverviewRequestKey) return;
+      if (!mounted ||
+          !widget.isActive ||
+          !_overviewForecastActive ||
+          key != _snapshotOverviewRequestKey)
+        return;
       _overviewStatusPolls--;
       unawaited(_loadSnapshotOverview(forceRefresh: true, statusPoll: true));
     });
@@ -354,6 +469,9 @@ class _ForecastingPageState extends State<ForecastingPage> {
   String? _recommendationTrackingError;
   bool _recommendationTrackingLoading = false;
   ForecastPerformanceReport? _forecastPerformance;
+  String? _accuracyProductId;
+  int _accuracyPage = 1;
+  String _accuracyModel = 'lightgbm';
   String? _forecastPerformanceError;
   bool _forecastPerformanceLoading = false;
   int? _mutatingRecommendationId;
@@ -460,27 +578,49 @@ class _ForecastingPageState extends State<ForecastingPage> {
   bool get _m5ModuleEnabled =>
       const bool.fromEnvironment('FORECAST_M5_BENCHMARK') &&
       const String.fromEnvironment('FORECAST_M5_LOCATION_ID') != '' &&
-      widget.controller.activeLocationId == const String.fromEnvironment('FORECAST_M5_LOCATION_ID');
+      widget.controller.activeLocationId ==
+          const String.fromEnvironment('FORECAST_M5_LOCATION_ID');
 
   void _loadActiveViewData() {
-    if (!mounted || !widget.isActive || _m5ModuleEnabled || _historicalEvaluationMode) return;
+    if (!mounted ||
+        !widget.isActive ||
+        _m5ModuleEnabled ||
+        _historicalEvaluationMode)
+      return;
     switch (_selectedView) {
       case _ForecastingView.overview:
         unawaited(_loadOverview());
         if (_snapshotOverview != null) {
-          unawaited(_loadOverviewMonitoring(
-            _snapshotOverview!.items.map((item) => item.productId).toList(growable: false),
-            refreshActualSales: _overviewMonitoringCycles.isNotEmpty));
+          unawaited(
+            _loadOverviewMonitoring(
+              _snapshotOverview!.items
+                  .map((item) => item.productId)
+                  .toList(growable: false),
+              refreshActualSales: _overviewMonitoringCycles.values.any(
+                (cycle) => cycle['cycle_status'] != 'completed',
+              ),
+            ),
+          );
         }
-        if (_snapshotOverview != null && _storeRestockNeedsRefresh) {
-          unawaited(_loadStoreRestockPriorities(forceRefresh: true));
+        if (_snapshotOverview != null &&
+            (_storeRestockNeedsRefresh || _storeRestockPage == null)) {
+          unawaited(
+            _loadStoreRestockPriorities(
+              forceRefresh: _storeRestockNeedsRefresh,
+            ),
+          );
         }
         break;
       case _ForecastingView.product:
         if (_selectedProductId != null) {
           unawaited(_loadAnalysis());
-          unawaited(_loadProductMonitoring(
-            refreshActualSales: _productMonitoringCycle != null));
+          unawaited(
+            _loadProductMonitoring(
+              refreshActualSales:
+                  _productMonitoringCycle != null &&
+                  _productMonitoringCycle?['cycle_status'] != 'completed',
+            ),
+          );
         }
         break;
       case _ForecastingView.tracking:
@@ -527,6 +667,11 @@ class _ForecastingPageState extends State<ForecastingPage> {
     final previousId = _selectedProductId;
     final stillExists = sorted.any((item) => item.id == previousId);
     final nextId = stillExists ? previousId : null;
+    if (_accuracyProductId != null &&
+        !sorted.any((item) => item.id == _accuracyProductId)) {
+      _accuracyProductId = null;
+      _accuracyPage = 1;
+    }
     final selectionChanged = nextId != previousId;
     final nextInventorySignature = _forecastInventorySignature(sorted);
     final forecastInputsChanged =
@@ -734,27 +879,11 @@ class _ForecastingPageState extends State<ForecastingPage> {
     }
   }
 
-  String? _restockGuideSessionKey() {
-    try {
-      final token = widget.controller.currentSessionToken;
-      final parts = token.split('.');
-      if (parts.length == 3) {
-        final payload = parts[1].padRight((parts[1].length + 3) ~/ 4 * 4, '=');
-        final claims = jsonDecode(utf8.decode(base64Url.decode(payload)));
-        if (claims is Map && claims['session_id'] is String &&
-            (claims['session_id'] as String).isNotEmpty) {
-          return sha256.convert(utf8.encode(claims['session_id'] as String)).toString();
-        }
-      }
-      return _currentSessionDigest();
-    } catch (_) {
-      return _currentSessionDigest();
-    }
-  }
-
   void _invalidateForecastResults({required bool reload}) {
     _analysisDataGeneration++;
     _analysisResults.clear();
+    _overviewModelCache.clear();
+    _overviewMonitoringModelCache.clear();
     _overviewGeneration++;
     _detailGeneration++;
     _snapshotOverviewRequestKey = null;
@@ -1049,8 +1178,10 @@ class _ForecastingPageState extends State<ForecastingPage> {
           '$locationId|$productId|$requestedModel|${_currentSessionDigest()}';
       if (!forceRefresh &&
           _snapshotProductRequestKey == requestKey &&
-          (_error != null || (_snapshotProductLoadedAt != null &&
-            DateTime.now().difference(_snapshotProductLoadedAt!) < const Duration(seconds: 30)))) {
+          (_error != null ||
+              (_snapshotProductLoadedAt != null &&
+                  DateTime.now().difference(_snapshotProductLoadedAt!) <
+                      const Duration(seconds: 30)))) {
         return;
       }
       _snapshotProductRequestKey = requestKey;
@@ -1085,11 +1216,29 @@ class _ForecastingPageState extends State<ForecastingPage> {
           _snapshotError = null;
           _stale = result.status == 'stale';
         });
-        if (result.status == 'completed') _snapshotOverviewRequestKey = null;
-        if (_forecastStatusPolls == 0 && !statusPoll &&
-            const {'queued', 'running'}.contains(result.job['status'])) _forecastStatusPolls = 60;
+        if (result.status == 'completed') {
+          _snapshotOverviewRequestKey = null;
+          // A monitoring read may have returned an empty cycle before this job
+          // finished. Refresh after observing a saved result, not only on tab entry.
+          if (const String.fromEnvironment(
+                    'INVENTORY_SIMULATION_BUSINESS_DATE',
+                  ) ==
+                  '2025-09-11' &&
+              completeSimulationAllowed(widget.controller) &&
+              _selectedView == _ForecastingView.product &&
+              (_productMonitoringCycle == null ||
+                  _productMonitoringCycle?['result_id']?.toString() !=
+                      result.snapshot?['result_id']?.toString())) {
+            unawaited(_loadProductMonitoring(refreshActualSales: true));
+          }
+        }
+        if (_forecastStatusPolls == 0 &&
+            !statusPoll &&
+            const {'queued', 'running'}.contains(result.job['status']))
+          _forecastStatusPolls = 60;
         _scheduleForecastStatus(result);
-        if (!forceRefresh) unawaited(_reactivelyPrepare([result], overview: false));
+        if (!forceRefresh)
+          unawaited(_reactivelyPrepare([result], overview: false));
         return;
       }
       final result = await _requestAnalysis(
@@ -1131,32 +1280,60 @@ class _ForecastingPageState extends State<ForecastingPage> {
     } finally {
       if (mounted && generation == _detailGeneration) {
         setState(() => _loading = false);
+        if (_forecastPanelOpen) _drawerRevision.value++;
       }
     }
   }
 
-  List<ForecastSnapshotItem> _selectedOverviewPageItems(ForecastSnapshotPage page) {
+  List<ForecastSnapshotItem> _selectedOverviewPageItems(
+    ForecastSnapshotPage page,
+  ) {
     final scopes = _savedScopes(page, _items);
-    final scope = scopes.where((value) => value.key == _selectedOverviewScopeKey).firstOrNull;
-    return page.items.where((item) => scope == null || scope.productIds.contains(item.productId)).toList(growable: false);
+    final scope = scopes
+        .where((value) => value.key == _selectedOverviewScopeKey)
+        .firstOrNull;
+    return page.items
+        .where(
+          (item) => scope == null || scope.productIds.contains(item.productId),
+        )
+        .toList(growable: false);
   }
 
-  Future<void> _loadSnapshotOverview({bool forceRefresh = false, bool statusPoll = false}) async {
+  String _overviewSnapshotKey(String locationId, String model) =>
+      '$locationId|${_currentSessionDigest()}|$model|'
+      '$_snapshotPageNumber|$_snapshotUnit|$_snapshotSearch|$_selectedOverviewScopeKey';
+
+  String _overviewCycleKey(
+    String locationId,
+    String model,
+    List<String> productIds,
+  ) {
+    final ids = productIds.toSet().take(50).toList()..sort();
+    return '$locationId|$model|${ids.join(',')}|'
+        '${_manilaToday().toIso8601String()}|${_currentSessionDigest()}';
+  }
+
+  Future<void> _loadSnapshotOverview({
+    bool forceRefresh = false,
+    bool statusPoll = false,
+  }) async {
     if (!mounted || !widget.isActive) return;
     final locationId = widget.controller.activeLocationId;
     if (locationId == null || locationId.isEmpty) {
       setState(() => _overviewError = 'An active store location is required.');
       return;
     }
-    final requestKey =
-        '$locationId|${_currentSessionDigest()}|$_selectedModel|'
-        '$_snapshotPageNumber|$_snapshotUnit|$_snapshotSearch|$_selectedOverviewScopeKey';
+    final requestKey = _overviewSnapshotKey(locationId, _selectedModel);
+    if (forceRefresh) {
+      _overviewModelCache.remove('$requestKey|$_analysisDataGeneration');
+    }
     if (_overviewLoading && _snapshotOverviewRequestKey == requestKey) return;
     if (!forceRefresh &&
         _snapshotOverviewRequestKey == requestKey &&
         (_overviewLoading ||
             (_snapshotOverviewLoadedAt != null &&
-              DateTime.now().difference(_snapshotOverviewLoadedAt!) < const Duration(seconds: 30)) ||
+                DateTime.now().difference(_snapshotOverviewLoadedAt!) <
+                    const Duration(seconds: 30)) ||
             _snapshotError != null)) {
       return;
     }
@@ -1171,8 +1348,11 @@ class _ForecastingPageState extends State<ForecastingPage> {
       _overviewTotalCount = _items.length;
     });
     try {
-      final scope = _snapshotOverview == null ? null : _savedScopes(_snapshotOverview!, _items)
-          .where((value) => value.key == _selectedOverviewScopeKey).firstOrNull;
+      final scope = _snapshotOverview == null
+          ? null
+          : _savedScopes(_snapshotOverview!, _items)
+                .where((value) => value.key == _selectedOverviewScopeKey)
+                .firstOrNull;
       final page = await _api().loadSnapshotOverview(
         locationId: locationId,
         sessionToken: widget.controller.currentSessionToken,
@@ -1181,8 +1361,12 @@ class _ForecastingPageState extends State<ForecastingPage> {
         pageSize: 25,
         unit: _snapshotUnit,
         search: _snapshotSearch,
-        scopeCategory: scope?.kind == _OverviewScopeKind.category ? scope!.label : null,
-        scopeProductId: scope?.kind == _OverviewScopeKind.product ? scope!.productIds.first : null,
+        scopeCategory: scope?.kind == _OverviewScopeKind.category
+            ? scope!.label
+            : null,
+        scopeProductId: scope?.kind == _OverviewScopeKind.product
+            ? scope!.productIds.first
+            : null,
       );
       if (!mounted || generation != _overviewGeneration) return;
       if (page.items.any((item) => item.locationId != locationId)) {
@@ -1202,16 +1386,47 @@ class _ForecastingPageState extends State<ForecastingPage> {
             .length;
         _overviewTotalCount = page.totalCount;
       });
-      if (page.items.isEmpty) {
-        setState(() { _overviewMonitoringCycles = const {}; _overviewMonitoringKey = null; });
+      final cacheKey = '$requestKey|$_analysisDataGeneration';
+      if (_overviewModelCacheEnabled &&
+          page.items.isNotEmpty &&
+          page.items.every(
+            (item) =>
+                item.status == 'completed' ||
+                const {
+                  'failed',
+                  'cancelled',
+                  'superseded',
+                }.contains(item.job['status']),
+          )) {
+        if (_overviewModelCache.length >= 8) {
+          _overviewModelCache.remove(_overviewModelCache.keys.first);
+        }
+        _overviewModelCache[cacheKey] = (
+          page: page,
+          loadedAt: _snapshotOverviewLoadedAt!,
+        );
       } else {
-        unawaited(_loadOverviewMonitoring(
-          page.items.map((item) => item.productId).toList(growable: false),
-          refreshActualSales: forceRefresh));
+        _overviewModelCache.remove(cacheKey);
+      }
+      if (page.items.isEmpty) {
+        setState(() {
+          _overviewMonitoringCycles = const {};
+          _overviewMonitoringKey = null;
+        });
+      } else {
+        unawaited(
+          _loadOverviewMonitoring(
+            page.items.map((item) => item.productId).toList(growable: false),
+            refreshActualSales: forceRefresh,
+          ),
+        );
       }
       if (!forceRefresh) unawaited(_loadStoreRestockPriorities());
-      if (_overviewStatusPolls == 0 && !statusPoll && page.items.any(
-          (item) => const {'queued', 'running'}.contains(item.job['status']))) {
+      if (_overviewStatusPolls == 0 &&
+          !statusPoll &&
+          page.items.any(
+            (item) => const {'queued', 'running'}.contains(item.job['status']),
+          )) {
         _overviewStatusPolls = 20;
       }
       _scheduleOverviewStatus();
@@ -1252,23 +1467,29 @@ class _ForecastingPageState extends State<ForecastingPage> {
   }
 
   Future<void> _loadStoreRestockPriorities({bool forceRefresh = false}) async {
-    if (!mounted || !widget.isActive || _selectedView != _ForecastingView.overview) return;
+    if (!mounted ||
+        !widget.isActive ||
+        _selectedView != _ForecastingView.overview)
+      return;
     final location = widget.controller.activeLocationId;
     final snapshotPage = _snapshotOverview;
     if (location == null || snapshotPage == null) return;
     final scopes = _savedScopes(snapshotPage, _items);
-    final scope = scopes.where((value) => value.key == _selectedOverviewScopeKey)
+    final scope = scopes
+        .where((value) => value.key == _selectedOverviewScopeKey)
         .firstOrNull;
-    final key = '$location|${_currentSessionDigest()}|${scope?.key}|'
+    final key =
+        '$location|${_currentSessionDigest()}|${scope?.key}|'
         '$_snapshotSearch';
     if (_storeRestockLoading && _storeRestockRequestKey == key) return;
     final refresh = forceRefresh || _storeRestockNeedsRefresh;
     // A chart model switch never re-evaluates the store. Explicit Refresh and
     // local sales, stock, or configuration invalidation request fresh inputs.
-    if (!refresh && _storeRestockRequestKey == key && _storeRestockPage != null) return;
+    if (!refresh && _storeRestockRequestKey == key && _storeRestockPage != null)
+      return;
     final generation = ++_storeRestockGeneration;
     setState(() {
-      _storeRestockPage = null;
+      if (_storeRestockRequestKey != key) _storeRestockPage = null;
       _storeRestockRequestKey = key;
       _storeRestockLoading = true;
       _storeRestockError = null;
@@ -1278,13 +1499,19 @@ class _ForecastingPageState extends State<ForecastingPage> {
         sessionToken: widget.controller.currentSessionToken,
         page: 1,
         unit: scope?.unit,
-        scopeCategory: scope?.kind == _OverviewScopeKind.category ? scope!.label : null,
-        scopeProductId: scope?.kind == _OverviewScopeKind.product ? scope!.productIds.first : null,
+        scopeCategory: scope?.kind == _OverviewScopeKind.category
+            ? scope!.label
+            : null,
+        scopeProductId: scope?.kind == _OverviewScopeKind.product
+            ? scope!.productIds.first
+            : null,
         search: _snapshotSearch,
         refresh: refresh,
       );
-      if (!mounted || generation != _storeRestockGeneration ||
-          location != widget.controller.activeLocationId) return;
+      if (!mounted ||
+          generation != _storeRestockGeneration ||
+          location != widget.controller.activeLocationId)
+        return;
       final result = StoreRestockPage.fromJson(response);
       setState(() {
         _storeRestockPage = result;
@@ -1296,10 +1523,16 @@ class _ForecastingPageState extends State<ForecastingPage> {
         setState(() => _storeRestockError = error.message);
       }
     } catch (error, stackTrace) {
-      AppLogger.error('Store restock priorities failed', error: error,
-          stackTrace: stackTrace);
+      AppLogger.error(
+        'Store restock priorities failed',
+        error: error,
+        stackTrace: stackTrace,
+      );
       if (mounted && generation == _storeRestockGeneration) {
-        setState(() => _storeRestockError = 'Store restock priorities are unavailable.');
+        setState(
+          () =>
+              _storeRestockError = 'Store restock priorities are unavailable.',
+        );
       }
     } finally {
       if (mounted && generation == _storeRestockGeneration) {
@@ -1318,8 +1551,10 @@ class _ForecastingPageState extends State<ForecastingPage> {
   _OverviewScope? _currentOverviewScope() {
     final page = _snapshotOverview;
     if (page == null) return null;
-    return _savedScopes(page, _items)
-        .where((scope) => scope.key == _selectedOverviewScopeKey).firstOrNull;
+    return _savedScopes(
+      page,
+      _items,
+    ).where((scope) => scope.key == _selectedOverviewScopeKey).firstOrNull;
   }
 
   Future<void> _showRestockPrioritiesModal({bool showGuide = false}) async {
@@ -1331,61 +1566,72 @@ class _ForecastingPageState extends State<ForecastingPage> {
     _overviewModalOpen = true;
     String? selectedProductId;
     try {
-      final sessionKey = _restockGuideSessionKey();
-      if (showGuide || sessionKey == null ||
-          !_restockGuideSeenSessions.contains(sessionKey)) {
-        final proceed = await showDialog<bool>(context: context,
-          barrierColor: Colors.black26,
-          builder: (_) => const _RestockingGuideDialog());
-        if (!mounted || proceed != true) return;
-        if (sessionKey != null) {
-          if (_restockGuideSeenSessions.length >= 16) {
-            _restockGuideSeenSessions.remove(_restockGuideSeenSessions.first);
-          }
-          _restockGuideSeenSessions.add(sessionKey);
-        }
-      }
-      selectedProductId = await showDialog<String>(context: context,
+      selectedProductId = await showDialog<String>(
+        context: context,
         barrierColor: Colors.black26,
-        builder: (_) => _RestockPrioritiesDialog(api: _api(),
+        builder: (_) => _RestockPrioritiesDialog(
+          api: _api(),
           sessionToken: widget.controller.currentSessionToken,
           scopeLabel: scope?.label ?? 'Entire store',
           unit: scope?.unit,
-          category: scope?.kind == _OverviewScopeKind.category ? scope!.label : null,
-          productId: scope?.kind == _OverviewScopeKind.product ? scope!.productIds.first : null,
+          category: scope?.kind == _OverviewScopeKind.category
+              ? scope!.label
+              : null,
+          productId: scope?.kind == _OverviewScopeKind.product
+              ? scope!.productIds.first
+              : null,
           scopeSearch: _snapshotSearch,
-          initial: page));
+          initialGuideOpen: showGuide,
+          initial: page,
+        ),
+      );
     } finally {
       _overviewModalOpen = false;
-      if (previousFocus?.canRequestFocus ?? false) previousFocus!.requestFocus();
+      if (previousFocus?.canRequestFocus ?? false)
+        previousFocus!.requestFocus();
     }
     if (mounted && widget.isActive && selectedProductId != null) {
-      _openRestockProductForecast(selectedProductId);
+      _openProductDecisionDrawer(selectedProductId);
     }
   }
 
   Future<void> _showSalesHistoryModal() async {
     final page = _snapshotOverview;
     final coverage = page?.salesHistoryCoverage;
-    if (_overviewModalOpen || _overviewLoading || !widget.isActive || coverage == null ||
-        coverage['available'] != true) return;
+    if (_overviewModalOpen ||
+        _overviewLoading ||
+        !widget.isActive ||
+        coverage == null ||
+        coverage['available'] != true)
+      return;
     final scope = _currentOverviewScope();
     final previousFocus = FocusManager.instance.primaryFocus;
     _ForecastDefinition.dismissOpen();
     _overviewModalOpen = true;
     try {
-      await showDialog<void>(context: context, barrierColor: Colors.black26,
-        builder: (_) => _SalesHistoryCoverageDialog(api: _api(),
+      await showDialog<void>(
+        context: context,
+        barrierColor: Colors.black26,
+        builder: (_) => _SalesHistoryCoverageDialog(
+          api: _api(),
           sessionToken: widget.controller.currentSessionToken,
-          model: _selectedModel, scopeLabel: scope?.label ?? 'Entire store',
+          model: _selectedModel,
+          scopeLabel: scope?.label ?? 'Entire store',
           unit: scope?.unit,
-          category: scope?.kind == _OverviewScopeKind.category ? scope!.label : null,
-          productId: scope?.kind == _OverviewScopeKind.product ? scope!.productIds.first : null,
+          category: scope?.kind == _OverviewScopeKind.category
+              ? scope!.label
+              : null,
+          productId: scope?.kind == _OverviewScopeKind.product
+              ? scope!.productIds.first
+              : null,
           scopeSearch: _snapshotSearch,
-          coverage: coverage));
+          coverage: coverage,
+        ),
+      );
     } finally {
       _overviewModalOpen = false;
-      if (previousFocus?.canRequestFocus ?? false) previousFocus!.requestFocus();
+      if (previousFocus?.canRequestFocus ?? false)
+        previousFocus!.requestFocus();
     }
   }
 
@@ -1399,14 +1645,22 @@ class _ForecastingPageState extends State<ForecastingPage> {
   void _scheduleRestockCoveragePoll() {
     _restockCoverageTimer?.cancel();
     final page = _storeRestockPage;
-    if (!mounted || !widget.isActive || _selectedView != _ForecastingView.overview ||
-        page == null || _restockCoveragePolls <= 0 ||
-        (page.activeCount == 0 && page.currentCount == page.totalProducts)) return;
+    if (!mounted ||
+        !widget.isActive ||
+        _selectedView != _ForecastingView.overview ||
+        page == null ||
+        _restockCoveragePolls <= 0 ||
+        (page.activeCount == 0 && page.currentCount == page.totalProducts))
+      return;
     final key = _storeRestockRequestKey;
     final generation = _restockCoverageGeneration;
     _restockCoverageTimer = Timer(const Duration(seconds: 45), () {
-      if (!mounted || !widget.isActive || _selectedView != _ForecastingView.overview ||
-          generation != _restockCoverageGeneration || key != _storeRestockRequestKey) return;
+      if (!mounted ||
+          !widget.isActive ||
+          _selectedView != _ForecastingView.overview ||
+          generation != _restockCoverageGeneration ||
+          key != _storeRestockRequestKey)
+        return;
       unawaited(_pollRestockCoverage(key!, generation));
     });
   }
@@ -1416,21 +1670,32 @@ class _ForecastingPageState extends State<ForecastingPage> {
     final snapshotPage = _snapshotOverview;
     final current = _storeRestockPage;
     if (snapshotPage == null || current == null) return;
-    final scope = _savedScopes(snapshotPage, _items)
-        .where((value) => value.key == _selectedOverviewScopeKey).firstOrNull;
+    final scope = _savedScopes(
+      snapshotPage,
+      _items,
+    ).where((value) => value.key == _selectedOverviewScopeKey).firstOrNull;
     _restockCoverageLoading = true;
     _restockCoveragePolls--;
     try {
       final coverage = await _api().loadRestockPriorityCoverage(
         sessionToken: widget.controller.currentSessionToken,
         unit: scope?.unit,
-        scopeCategory: scope?.kind == _OverviewScopeKind.category ? scope!.label : null,
-        scopeProductId: scope?.kind == _OverviewScopeKind.product ? scope!.productIds.first : null,
+        scopeCategory: scope?.kind == _OverviewScopeKind.category
+            ? scope!.label
+            : null,
+        scopeProductId: scope?.kind == _OverviewScopeKind.product
+            ? scope!.productIds.first
+            : null,
         search: _snapshotSearch,
       );
-      if (!mounted || !widget.isActive || _selectedView != _ForecastingView.overview ||
-          generation != _restockCoverageGeneration || key != _storeRestockRequestKey) return;
-      final changed = coverage['total_products'] != current.totalProducts ||
+      if (!mounted ||
+          !widget.isActive ||
+          _selectedView != _ForecastingView.overview ||
+          generation != _restockCoverageGeneration ||
+          key != _storeRestockRequestKey)
+        return;
+      final changed =
+          coverage['total_products'] != current.totalProducts ||
           coverage['active_count'] != current.activeCount ||
           coverage['current_count'] != current.currentCount ||
           coverage['stale_count'] != current.staleCount;
@@ -1445,14 +1710,21 @@ class _ForecastingPageState extends State<ForecastingPage> {
         _scheduleRestockCoveragePoll();
       }
     } catch (error, stackTrace) {
-      AppLogger.error('Store restock coverage poll failed', error: error,
-          stackTrace: stackTrace);
+      AppLogger.error(
+        'Store restock coverage poll failed',
+        error: error,
+        stackTrace: stackTrace,
+      );
       if (mounted && generation == _restockCoverageGeneration) {
-        setState(() => _storeRestockError = 'Store restock status is unavailable. Refresh to retry.');
+        setState(
+          () => _storeRestockError =
+              'Store restock status is unavailable. Refresh to retry.',
+        );
         _scheduleRestockCoveragePoll();
       }
     } finally {
-      if (generation == _restockCoverageGeneration) _restockCoverageLoading = false;
+      if (generation == _restockCoverageGeneration)
+        _restockCoverageLoading = false;
     }
   }
 
@@ -1528,18 +1800,20 @@ class _ForecastingPageState extends State<ForecastingPage> {
     String? productId,
     bool forceRefresh = false,
   }) async {
-    final selectedId = productId ?? _selectedProductId;
+    final selectedId = productId ?? _accuracyProductId;
     final locationId = widget.controller.activeLocationId;
     if (!mounted ||
         !widget.isActive ||
         _forecastPerformanceLoading ||
-        selectedId == null ||
-        selectedId != _selectedProductId ||
+        (selectedId == null &&
+            !const bool.fromEnvironment('FORECAST_VERIFIED_ACCURACY')) ||
+        selectedId != _accuracyProductId ||
         locationId == null ||
         locationId.isEmpty) {
       return;
     }
-    final requestKey = '$locationId|$selectedId|${_currentSessionDigest()}';
+    final requestKey =
+        '$locationId|$selectedId|$_accuracyModel|$_accuracyPage|${_currentSessionDigest()}';
     if (!forceRefresh && _performanceLoadedKey == requestKey) return;
     _performanceLoadedKey = requestKey;
     final generation = ++_performanceGeneration;
@@ -1552,16 +1826,18 @@ class _ForecastingPageState extends State<ForecastingPage> {
         productId: selectedId,
         locationId: locationId,
         sessionToken: widget.controller.currentSessionToken,
+        page: _accuracyPage,
+        model: _accuracyModel,
       );
       if (!mounted ||
           generation != _performanceGeneration ||
-          selectedId != _selectedProductId)
+          selectedId != _accuracyProductId)
         return;
       setState(() => _forecastPerformance = report);
     } on ForecastApiException catch (error) {
       if (!mounted ||
           generation != _performanceGeneration ||
-          selectedId != _selectedProductId)
+          selectedId != _accuracyProductId)
         return;
       setState(() {
         _forecastPerformanceError = error.statusCode == 503
@@ -1576,7 +1852,7 @@ class _ForecastingPageState extends State<ForecastingPage> {
       );
       if (mounted &&
           generation == _performanceGeneration &&
-          selectedId == _selectedProductId) {
+          selectedId == _accuracyProductId) {
         setState(() {
           _forecastPerformanceError =
               'Forecast performance could not be loaded. Live forecasting remains available.';
@@ -1585,14 +1861,16 @@ class _ForecastingPageState extends State<ForecastingPage> {
     } finally {
       if (mounted &&
           generation == _performanceGeneration &&
-          selectedId == _selectedProductId) {
+          selectedId == _accuracyProductId) {
         setState(() => _forecastPerformanceLoading = false);
       }
     }
   }
 
   Future<void> _matchReceipt(RecommendationTrackingItem recommendation) async {
-    if (_mutatingRecommendationId != null || recommendation.isReconciled || recommendation.recommendationId == null) {
+    if (_mutatingRecommendationId != null ||
+        recommendation.isReconciled ||
+        recommendation.recommendationId == null) {
       return;
     }
     final locationId = widget.controller.activeLocationId;
@@ -1665,7 +1943,9 @@ class _ForecastingPageState extends State<ForecastingPage> {
   }
 
   Future<void> _reconcile(RecommendationTrackingItem recommendation) async {
-    if (_mutatingRecommendationId != null || recommendation.isReconciled || recommendation.recommendationId == null) {
+    if (_mutatingRecommendationId != null ||
+        recommendation.isReconciled ||
+        recommendation.recommendationId == null) {
       return;
     }
     final note = await showDialog<String>(
@@ -1708,8 +1988,12 @@ class _ForecastingPageState extends State<ForecastingPage> {
           forceRefresh: true,
         );
         if (!mounted) return;
-        final current = _recommendations.where((item) =>
-            item.recommendationId == recommendation.recommendationId).firstOrNull;
+        final current = _recommendations
+            .where(
+              (item) =>
+                  item.recommendationId == recommendation.recommendationId,
+            )
+            .firstOrNull;
         if (current?.isReconciled == true) {
           AppToast.success(context, 'Recommendation comparison is finalized.');
         } else {
@@ -1737,77 +2021,127 @@ class _ForecastingPageState extends State<ForecastingPage> {
     setState(() => _preparingForecast = true);
     try {
       final requestedModel = _selectedModel;
-      final report = await _api().prepareForecast(productId: productId,
-        sessionToken: widget.controller.currentSessionToken, model: requestedModel);
-      if (!mounted || productId != _selectedProductId || requestedModel != _selectedModel) return;
-      final jobs = (report['jobs'] as List?)?.whereType<Map>().toList() ?? const <Map>[];
+      final report = await _api().prepareForecast(
+        productId: productId,
+        sessionToken: widget.controller.currentSessionToken,
+        model: requestedModel,
+      );
+      if (!mounted ||
+          productId != _selectedProductId ||
+          requestedModel != _selectedModel)
+        return;
+      final jobs =
+          (report['jobs'] as List?)?.whereType<Map>().toList() ?? const <Map>[];
       String? jobId;
       for (final job in jobs) {
         final value = job['job_id']?.toString();
-        if (value != null && value.isNotEmpty) { jobId = value; break; }
+        if (value != null && value.isNotEmpty) {
+          jobId = value;
+          break;
+        }
       }
-      final queued = (report['queued'] as num? ?? 0) > 0 ||
+      final queued =
+          (report['queued'] as num? ?? 0) > 0 ||
           jobs.any((job) => job['outcome'] == 'queued');
-      final available = report['result_id'] != null ||
-          jobs.any((job) => job['outcome'] == 'available' || job['status'] == 'succeeded');
-      final duplicate = (report['duplicate'] as num? ?? 0) > 0 ||
+      final available =
+          report['result_id'] != null ||
+          jobs.any(
+            (job) =>
+                job['outcome'] == 'available' || job['status'] == 'succeeded',
+          );
+      final duplicate =
+          (report['duplicate'] as num? ?? 0) > 0 ||
           jobs.any((job) => job['outcome'] == 'duplicate');
       if (queued) {
         _pendingForecastJobId = jobId;
         _forecastStatusPolls = 12;
         await _loadAnalysis(forceRefresh: true);
-        if (mounted && productId == _selectedProductId && requestedModel == _selectedModel) {
+        if (mounted &&
+            productId == _selectedProductId &&
+            requestedModel == _selectedModel) {
           final shown = _snapshotProduct;
-          if (_pendingForecastJobId != null && shown != null &&
-              _forecastStatusTimer?.isActive != true) _scheduleForecastStatus(shown);
-          final sameJob = jobId != null && shown?.job['job_id']?.toString() == jobId;
-          if (sameJob && const {'failed', 'cancelled', 'superseded'}.contains(shown?.job['status'])) {
+          if (_pendingForecastJobId != null &&
+              shown != null &&
+              _forecastStatusTimer?.isActive != true)
+            _scheduleForecastStatus(shown);
+          final sameJob =
+              jobId != null && shown?.job['job_id']?.toString() == jobId;
+          if (sameJob &&
+              const {
+                'failed',
+                'cancelled',
+                'superseded',
+              }.contains(shown?.job['status'])) {
             _pendingForecastJobId = null;
             _forecastStatusPolls = 0;
-            AppToast.error(context, 'The new forecast job ended without a result. Review its worker diagnostics.');
+            AppToast.error(
+              context,
+              'The new forecast job ended without a result. Review its worker diagnostics.',
+            );
           } else if (sameJob && shown?.status == 'completed') {
             AppToast.success(context, 'A saved forecast is available.');
           } else {
-            AppToast.success(context, _forecastStatusTimer?.isActive == true
-                ? 'A new forecast request was queued. Status will refresh while the worker processes it.'
-                : 'A new forecast request was queued. Refresh status to check its progress.');
+            AppToast.success(
+              context,
+              _forecastStatusTimer?.isActive == true
+                  ? 'A new forecast request was queued. Status will refresh while the worker processes it.'
+                  : 'A new forecast request was queued. Refresh status to check its progress.',
+            );
           }
         }
       } else if (available) {
         _pendingForecastJobId = null;
         _forecastStatusPolls = 0;
         await _loadAnalysis(forceRefresh: true);
-        if (mounted && productId == _selectedProductId && requestedModel == _selectedModel) {
+        if (mounted &&
+            productId == _selectedProductId &&
+            requestedModel == _selectedModel) {
           AppToast.success(context, 'A saved forecast is available.');
         }
       } else if (duplicate) {
         // Bootstrap deduplicates the full current identity. Match its job ID
         // to the refreshed snapshot before treating a historical failure as current.
         await _loadAnalysis(forceRefresh: true);
-        if (!mounted || productId != _selectedProductId || requestedModel != _selectedModel) return;
+        if (!mounted ||
+            productId != _selectedProductId ||
+            requestedModel != _selectedModel)
+          return;
         final shown = _snapshotProduct;
-        final sameJob = jobId != null && shown?.job['job_id']?.toString() == jobId;
+        final sameJob =
+            jobId != null && shown?.job['job_id']?.toString() == jobId;
         final status = sameJob ? shown?.job['status'] : null;
         if (const {'failed', 'cancelled', 'superseded'}.contains(status)) {
           _pendingForecastJobId = null;
           _forecastStatusPolls = 0;
-          AppToast.error(context, 'This current terminal job requires authorized operator review. No retry was queued.');
+          AppToast.error(
+            context,
+            'This current terminal job requires authorized operator review. No retry was queued.',
+          );
         } else if (sameJob && shown?.status == 'completed') {
           _pendingForecastJobId = null;
           _forecastStatusPolls = 0;
           AppToast.success(context, 'A saved forecast is available.');
         } else if (jobId == null) {
-          AppToast.error(context, 'The existing request has no usable job reference. Refresh status before taking further action.');
+          AppToast.error(
+            context,
+            'The existing request has no usable job reference. Refresh status before taking further action.',
+          );
         } else {
           _pendingForecastJobId = jobId;
           _forecastStatusPolls = 12;
           if (shown != null) _scheduleForecastStatus(shown);
-          AppToast.success(context, _forecastStatusTimer?.isActive == true
-              ? 'An existing forecast request was found. No duplicate job was created; status will refresh.'
-              : 'An existing forecast request was found. No duplicate job was created; refresh status to check it.');
+          AppToast.success(
+            context,
+            _forecastStatusTimer?.isActive == true
+                ? 'An existing forecast request was found. No duplicate job was created; status will refresh.'
+                : 'An existing forecast request was found. No duplicate job was created; refresh status to check it.',
+          );
         }
       } else {
-        AppToast.error(context, 'Forecast preparation did not queue a job. Check the preparation diagnostics.');
+        AppToast.error(
+          context,
+          'Forecast preparation did not queue a job. Check the preparation diagnostics.',
+        );
       }
     } on ForecastApiException catch (error) {
       if (mounted) AppToast.error(context, error.message);
@@ -1873,7 +2207,9 @@ class _ForecastingPageState extends State<ForecastingPage> {
         stackTrace: stackTrace,
       );
       if (mounted && generation == _detailGeneration) {
-        setState(() => _error = 'Unable to preview the manual demand estimate.');
+        setState(
+          () => _error = 'Unable to preview the manual demand estimate.',
+        );
       }
     } finally {
       if (mounted && generation == _detailGeneration) {
@@ -1974,6 +2310,8 @@ class _ForecastingPageState extends State<ForecastingPage> {
     _performanceGeneration++;
     unawaited(_inventorySubscription?.cancel());
     unawaited(_forecastHistorySubscription?.cancel());
+    _drawerRevision.dispose();
+    _drawerScrollController.dispose();
     super.dispose();
   }
 
@@ -1986,8 +2324,11 @@ class _ForecastingPageState extends State<ForecastingPage> {
       }
       final token = widget.controller.currentSessionToken;
       return _M5ModulePage(
-        key: ValueKey('m5-${widget.controller.activeLocationId}-${sha256.convert(utf8.encode(token))}'),
-        api: api as M5BenchmarkService, sessionToken: token,
+        key: ValueKey(
+          'm5-${widget.controller.activeLocationId}-${sha256.convert(utf8.encode(token))}',
+        ),
+        api: api as M5BenchmarkService,
+        sessionToken: token,
         active: widget.isActive,
       );
     }
@@ -2007,103 +2348,40 @@ class _ForecastingPageState extends State<ForecastingPage> {
                 vertical: compact ? 24 : 32,
               ),
               child: Align(
-              alignment: Alignment.topCenter,
-              child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxWidth: _selectedView == _ForecastingView.jobs
-                      ? double.infinity : 1280,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        const Expanded(child: Text(
-                          'Forecasting & Restocking',
-                          style: TextStyle(fontSize: 26,
-                            fontWeight: FontWeight.w600, color: _forecastInk),
-                        )),
-                        _buildHeaderRefreshControl(),
-                        if (!_historicalEvaluationMode && _selectedView == _ForecastingView.overview) ...[
-                          _ForecastDefinition(
-                            label: 'Forecast coverage information',
-                            definition: _overviewCoverageInformation(),
-                            iconOnly: true,
-                            headerControl: true,
-                          ),
-                        ],
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    const Text(
-                      'Demand planning and inventory guidance',
-                      style: TextStyle(
-                        fontSize: 14,
-                        color: _forecastMuted,
-                      ),
-                    ),
-                    if (completeSimulationAllowed(widget.controller)) ...[
-                      const SizedBox(height: 12),
-                      OutlinedButton.icon(
-                        onPressed: () {
-                          if (!completeSimulationAllowed(widget.controller)) return;
-                          Navigator.of(context).push<void>(MaterialPageRoute<void>(
-                            builder: (_) => CompleteSimulationPage(controller: widget.controller),
-                          ));
+                alignment: Alignment.topCenter,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 1280),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _buildForecastPageHeader(compact),
+                      const SizedBox(height: 20),
+                      _ForecastViewNavigation(
+                        selected: _selectedView,
+                        showAllProducts: _showAllProducts,
+                        onSelected: (value) {
+                          setState(() => _showAllProducts = false);
+                          if (value == _ForecastingView.tracking) {
+                            setState(
+                              () => _selectedTrackingSection =
+                                  _TrackingSection.records,
+                            );
+                          }
+                          _selectForecastView(value);
                         },
-                        icon: const Icon(Icons.play_circle_outline),
-                        label: const Text('Complete Simulation'),
+                        onAllProducts: () {
+                          setState(() => _showAllProducts = true);
+                          _selectForecastView(_ForecastingView.overview);
+                        },
                       ),
+                      const SizedBox(height: 24),
+                      if (_historicalEvaluationMode)
+                        _buildHistoricalEvaluationView()
+                      else
+                        _buildSelectedView(),
                     ],
-                    const SizedBox(height: 16),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        const Text('Forecasting mode', style: TextStyle(fontSize: 13, color: _forecastMuted)),
-                        ChoiceChip(label: const Text('Live Forecasting'),
-                          selected: !_historicalEvaluationMode,
-                          onSelected: (_) => _setHistoricalEvaluationMode(false)),
-                        ChoiceChip(label: const Text('Historical Backtest'),
-                          selected: _historicalEvaluationMode,
-                          onSelected: (_) => _setHistoricalEvaluationMode(true)),
-                      ],
-                    ),
-                    const SizedBox(height: 20),
-                    _ForecastViewNavigation(
-                      selected: _selectedView,
-                      onSelected: (value) {
-                        if (value == _selectedView) return;
-                        _ForecastDefinition.dismissOpen();
-                        if (_historicalEvaluationMode) {
-                          setState(() => _selectedView = value);
-                          return;
-                        }
-                        if (value != _ForecastingView.overview) {
-                          _stopRestockCoveragePolling();
-                        } else {
-                          _storeRestockNeedsRefresh = true;
-                          _restockCoveragePolls = 20;
-                        }
-                        if (value != _ForecastingView.product) {
-                          _forecastStatusTimer?.cancel();
-                          _forecastStatusPolls = 0;
-                          _pendingForecastJobId = null;
-                        }
-                        setState(() => _selectedView = value);
-                        _loadActiveViewData();
-                      },
-                    ),
-                    const SizedBox(height: 24),
-                    if (_historicalEvaluationMode)
-                      _buildHistoricalEvaluationView()
-                    else
-                      _buildSelectedView(),
-                  ],
+                  ),
                 ),
-              ),
               ),
             ),
           );
@@ -2116,50 +2394,1246 @@ class _ForecastingPageState extends State<ForecastingPage> {
     _ForecastingView.overview => _buildOverviewView(),
     _ForecastingView.product => _buildProductForecastView(),
     _ForecastingView.tracking => _buildTrackingView(),
-    _ForecastingView.jobs => ForecastJobsView(
-      key: _forecastJobsKey,
-      api: _api(),
-      sessionToken: widget.controller.currentSessionToken,
-      active: widget.isActive,
-    ),
+    _ForecastingView.jobs => _buildAdvancedView(),
   };
+
+  void _selectForecastView(_ForecastingView value) {
+    if (value == _selectedView) return;
+    _ForecastDefinition.dismissOpen();
+    if (_historicalEvaluationMode) {
+      setState(() => _selectedView = value);
+      return;
+    }
+    if (value != _ForecastingView.overview) {
+      _stopRestockCoveragePolling();
+    } else {
+      _storeRestockNeedsRefresh = true;
+      _restockCoveragePolls = 20;
+    }
+    if (value != _ForecastingView.product) {
+      _forecastStatusTimer?.cancel();
+      _forecastStatusPolls = 0;
+      _pendingForecastJobId = null;
+    }
+    setState(() => _selectedView = value);
+    _loadActiveViewData();
+  }
+
+  Widget _buildForecastPageHeader(bool compact) {
+    final title = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'INVENTORY DECISIONS',
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 1.3,
+            color: _forecastAccentDark,
+          ),
+        ),
+        const SizedBox(height: 8),
+        const Text(
+          'Forecasting & restocking',
+          style: TextStyle(
+            fontSize: 28,
+            fontWeight: FontWeight.w700,
+            letterSpacing: -0.5,
+            color: _forecastInk,
+          ),
+        ),
+        const SizedBox(height: 5),
+        const Text(
+          'What to buy, when to buy it, and why it matters.',
+          style: TextStyle(fontSize: 13, color: _forecastMuted),
+        ),
+      ],
+    );
+    final actions = Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            border: Border.all(color: _forecastLine),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                LucideIcons.calendarDays,
+                size: 15,
+                color: _forecastMuted,
+              ),
+              const SizedBox(width: 8),
+              Text(
+                _forecastMonthYear(_snapshotOverview),
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: _forecastInk,
+                ),
+              ),
+            ],
+          ),
+        ),
+        _buildHeaderRefreshControl(),
+        OutlinedButton.icon(
+          onPressed: () {
+            _openForecastPanel(_ForecastDrawerMode.advanced);
+          },
+          icon: const Icon(LucideIcons.settings2, size: 16),
+          label: const Text('Advanced'),
+        ),
+      ],
+    );
+    if (compact)
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [title, const SizedBox(height: 18), actions],
+      );
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(child: title),
+        const SizedBox(width: 16),
+        actions,
+      ],
+    );
+  }
+
+  void _openForecastPanel(_ForecastDrawerMode mode) {
+    if (_forecastPanelOpen) return;
+    setState(() => _drawerMode = mode);
+    _forecastPanelOpen = true;
+    showGeneralDialog<void>(
+      context: context,
+      useRootNavigator: true,
+      barrierDismissible: true,
+      barrierLabel: 'Close forecasting panel',
+      barrierColor: const Color(0x990B1715),
+      transitionDuration: const Duration(milliseconds: 220),
+      pageBuilder: (dialogContext, _, _) => LayoutBuilder(
+        builder: (context, constraints) => Stack(
+          children: [
+            Positioned(
+              top: 0,
+              bottom: 0,
+              right: 0,
+              child: Material(
+                color: Colors.white,
+                child: SizedBox(
+                  key: const Key('forecast-side-panel'),
+                  width: min(constraints.maxWidth * .92, 480),
+                  child: ValueListenableBuilder<int>(
+                    valueListenable: _drawerRevision,
+                    builder: (context, _, _) => _buildForecastDrawer(),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+      transitionBuilder: (context, animation, _, child) => SlideTransition(
+        position: Tween<Offset>(begin: const Offset(1, 0), end: Offset.zero)
+            .animate(
+              CurvedAnimation(parent: animation, curve: Curves.easeOutCubic),
+            ),
+        child: child,
+      ),
+    ).whenComplete(() => _forecastPanelOpen = false);
+  }
+
+  void _switchForecastPanel(_ForecastDrawerMode mode) {
+    if (!_forecastPanelOpen || !mounted) return;
+    if (_drawerScrollController.hasClients) _drawerScrollController.jumpTo(0);
+    _drawerMode = mode;
+    _drawerRevision.value++;
+  }
+
+  void _closeForecastPanel() {
+    if (_forecastPanelOpen) {
+      Navigator.of(context, rootNavigator: true).pop();
+      _forecastPanelOpen = false;
+    }
+  }
+
+  Widget _buildForecastDrawer() {
+    final product = _selectedItem;
+    final productFlow = const {
+      _ForecastDrawerMode.product,
+      _ForecastDrawerMode.review,
+      _ForecastDrawerMode.productAdvanced,
+      _ForecastDrawerMode.productForecast,
+      _ForecastDrawerMode.modelComparison,
+    }.contains(_drawerMode);
+    return SafeArea(
+      child: SingleChildScrollView(
+        controller: _drawerScrollController,
+        padding: const EdgeInsets.fromLTRB(28, 28, 28, 36),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                if (productFlow && _drawerMode != _ForecastDrawerMode.product)
+                  TextButton.icon(
+                    onPressed: () => _switchForecastPanel(switch (_drawerMode) {
+                      _ForecastDrawerMode.review => _ForecastDrawerMode.product,
+                      _ForecastDrawerMode.productAdvanced =>
+                        _ForecastDrawerMode.review,
+                      _ => _ForecastDrawerMode.productAdvanced,
+                    }),
+                    icon: const Icon(LucideIcons.arrowLeft, size: 16),
+                    label: Text(switch (_drawerMode) {
+                      _ForecastDrawerMode.review => 'Product decision',
+                      _ForecastDrawerMode.productAdvanced => 'Decision review',
+                      _ => 'Advanced analysis',
+                    }),
+                  ),
+                const Spacer(),
+                IconButton(
+                  tooltip: 'Close panel',
+                  onPressed: _closeForecastPanel,
+                  icon: const Icon(LucideIcons.x, size: 19),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            if (_drawerMode == _ForecastDrawerMode.product) ...[
+              Text(
+                '${_forecastMonthYear(_snapshotOverview).toUpperCase()} · PRODUCT DECISION',
+                style: const TextStyle(
+                  fontSize: 11,
+                  letterSpacing: 1.3,
+                  fontWeight: FontWeight.w800,
+                  color: _forecastAccentDark,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                product?.name ?? 'Product decision',
+                style: const TextStyle(
+                  fontSize: 23,
+                  fontWeight: FontWeight.w700,
+                  color: _forecastInk,
+                ),
+              ),
+              const SizedBox(height: 7),
+              Text(
+                product == null ? '' : '${product.sku} · ${product.category}',
+                style: const TextStyle(fontSize: 12, color: _forecastMuted),
+              ),
+              const SizedBox(height: 23),
+              _buildProductDecisionDrawerDetails(),
+            ] else if (_drawerMode == _ForecastDrawerMode.review) ...[
+              _buildProductReviewDrawer(),
+            ] else if (_drawerMode == _ForecastDrawerMode.productAdvanced) ...[
+              _buildProductAdvancedDrawer(),
+            ] else if (_drawerMode == _ForecastDrawerMode.productForecast) ...[
+              _buildProductForecastDrawer(),
+            ] else if (_drawerMode == _ForecastDrawerMode.modelComparison) ...[
+              _buildProductComparisonDrawer(),
+            ] else if (_drawerMode == _ForecastDrawerMode.guide) ...[
+              const Text(
+                'RESTOCKING GUIDE',
+                style: TextStyle(
+                  fontSize: 11,
+                  letterSpacing: 1.3,
+                  fontWeight: FontWeight.w800,
+                  color: _forecastAccentDark,
+                ),
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'Before purchasing',
+                style: TextStyle(
+                  fontSize: 24,
+                  fontWeight: FontWeight.w700,
+                  color: _forecastInk,
+                ),
+              ),
+              const SizedBox(height: 9),
+              const Text(
+                'Use the forecast as a starting point for a purchase decision.',
+                style: TextStyle(fontSize: 13, color: _forecastMuted),
+              ),
+              const SizedBox(height: 24),
+              _guideStep(
+                '1',
+                'Confirm physical stock',
+                'Check the shelf count and any stock already committed.',
+              ),
+              _guideStep(
+                '2',
+                'Check supplier lead time',
+                'Confirm availability, delivery dates, and price.',
+              ),
+              _guideStep(
+                '3',
+                'Review the suggestion',
+                'Compare the suggested quantity with the stock you counted.',
+              ),
+              _guideStep(
+                '4',
+                'Record the decision',
+                'Use Decisions & receipts to follow what was purchased and received.',
+              ),
+            ] else ...[
+              const Text(
+                'FORECASTING',
+                style: TextStyle(
+                  fontSize: 11,
+                  letterSpacing: 1.3,
+                  fontWeight: FontWeight.w800,
+                  color: _forecastAccentDark,
+                ),
+              ),
+              const SizedBox(height: 14),
+              const Text(
+                'Advanced forecasting',
+                style: TextStyle(
+                  fontSize: 23,
+                  fontWeight: FontWeight.w700,
+                  color: _forecastInk,
+                ),
+              ),
+              const SizedBox(height: 7),
+              const Text(
+                'Explore technical evidence and management tools when you need them.',
+                style: TextStyle(
+                  fontSize: 13,
+                  height: 1.5,
+                  color: _forecastMuted,
+                ),
+              ),
+              const SizedBox(height: 22),
+              _advancedDrawerItem(
+                LucideIcons.packageSearch,
+                'Product forecast',
+                'Inspect the selected product in this panel.',
+              () {
+                if (_selectedItem == null && _items.isNotEmpty) {
+                  _selectProduct(_items.first.id, loadForecast: true);
+                }
+                if (_selectedItem == null) {
+                  AppToast.error(context, 'No inventory product is available.');
+                  return;
+                }
+                _switchForecastPanel(_ForecastDrawerMode.productAdvanced);
+              },
+              ),
+              _advancedDrawerItem(
+                LucideIcons.chartNoAxesCombined,
+                'Charts and model details',
+                'Demand trends, selected model, and sales history coverage.',
+                () => _openAdvancedSection(_ForecastAdvancedSection.charts),
+              ),
+              _advancedDrawerItem(
+                LucideIcons.chartColumnIncreasing,
+                'Forecast accuracy',
+                'Compare saved predictions with recorded sales.',
+                () => _openAdvancedSection(_ForecastAdvancedSection.accuracy),
+              ),
+              _advancedDrawerItem(
+                LucideIcons.listChecks,
+                'Forecast jobs',
+                'View pending, running, and completed forecast work.',
+                () => _openAdvancedSection(_ForecastAdvancedSection.jobs),
+              ),
+              if (completeSimulationAllowed(widget.controller))
+                _advancedDrawerItem(
+                  LucideIcons.play,
+                  'Complete simulation',
+                  'Open the simulation review tools.',
+                  () {
+                    _closeForecastPanel();
+                    Navigator.of(context).push<void>(
+                      MaterialPageRoute<void>(
+                        builder: (_) => CompleteSimulationPage(
+                          controller: widget.controller,
+                        ),
+                      ),
+                    );
+                  },
+                ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildProductDecisionDrawerDetails() {
+    final item = _selectedItem;
+    if (item == null) return const SizedBox.shrink();
+    final snapshot =
+        _snapshotOverview?.items
+            .where((row) => row.productId == item.id)
+            .firstOrNull ??
+        (_snapshotProduct?.productId == item.id ? _snapshotProduct : null);
+    final priority = _storeRestockPage?.items
+        .where((row) => row.productId == item.id)
+        .firstOrNull;
+    final unavailable = _storeRestockPage?.unavailableItems
+        .where((row) => row.productId == item.id)
+        .firstOrNull;
+    final row = _ForecastDecisionRow(
+      productId: item.id,
+      productName: item.name,
+      sku: item.sku,
+      category: item.category,
+      unit: item.unit,
+      snapshot: snapshot,
+      priority: priority,
+      unavailable: unavailable,
+    );
+    final statusColor = row.decisionLabel == 'Restock suggested'
+        ? _forecastAccentDark
+        : _forecastMuted;
+    Widget detail(String label, String value) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 15),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: const TextStyle(fontSize: 13, color: _forecastBody),
+            ),
+          ),
+          const SizedBox(width: 16),
+          Text(
+            value,
+            style: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: _forecastInk,
+            ),
+          ),
+        ],
+      ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Align(
+          alignment: Alignment.centerLeft,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            decoration: BoxDecoration(
+              color: _forecastBackground,
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Text(
+              row.decisionLabel,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: statusColor,
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 24),
+        detail('Suggested purchase', row.suggestedLabel),
+        const Divider(height: 1, color: _forecastLine),
+        detail('Current stock', row.stockLabel),
+        const Divider(height: 1, color: _forecastLine),
+        detail('Expected demand', row.demandLabel),
+        const Divider(height: 1, color: _forecastLine),
+        detail('When to act', row.whenLabel),
+        const Divider(height: 1, color: _forecastLine),
+        const SizedBox(height: 28),
+        const Text(
+          'Why this is suggested',
+          style: TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
+            color: _forecastInk,
+          ),
+        ),
+        const SizedBox(height: 12),
+        Text(
+          row.reason,
+          style: const TextStyle(
+            fontSize: 13,
+            height: 1.5,
+            color: _forecastMuted,
+          ),
+        ),
+        const SizedBox(height: 20),
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFFF6E9),
+            border: Border.all(color: const Color(0xFFF0D5A8)),
+            borderRadius: BorderRadius.circular(9),
+          ),
+          child: Text(
+            'Forecast guidance for ${_forecastMonthYear(_snapshotOverview)} is a starting point. Confirm physical stock and supplier terms before purchasing.',
+            style: const TextStyle(
+              fontSize: 12,
+              height: 1.5,
+              color: Color(0xFF86622C),
+            ),
+          ),
+        ),
+        const SizedBox(height: 20),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            FilledButton(
+              onPressed: () => _switchForecastPanel(_ForecastDrawerMode.review),
+              style: FilledButton.styleFrom(
+                backgroundColor: _forecastAccentDark,
+              ),
+              child: const Text('Review restock decision'),
+            ),
+            OutlinedButton(
+              onPressed: () =>
+                  _switchForecastPanel(_ForecastDrawerMode.productAdvanced),
+              child: const Text('Advanced product analysis'),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  _ForecastDecisionRow? get _drawerDecisionRow {
+    final item = _selectedItem;
+    if (item == null) return null;
+    final snapshot =
+        _snapshotOverview?.items
+            .where((value) => value.productId == item.id)
+            .firstOrNull ??
+        (_snapshotProduct?.productId == item.id ? _snapshotProduct : null);
+    return _ForecastDecisionRow(
+      productId: item.id,
+      productName: item.name,
+      sku: item.sku,
+      category: item.category,
+      unit: item.unit,
+      snapshot: snapshot,
+      priority: _storeRestockPage?.items
+          .where((value) => value.productId == item.id)
+          .firstOrNull,
+      unavailable: _storeRestockPage?.unavailableItems
+          .where((value) => value.productId == item.id)
+          .firstOrNull,
+    );
+  }
+
+  Widget _drawerHeading(String kicker, String title, String subtitle) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(
+        kicker,
+        style: const TextStyle(
+          fontSize: 11,
+          letterSpacing: 1.3,
+          fontWeight: FontWeight.w800,
+          color: _forecastAccentDark,
+        ),
+      ),
+      const SizedBox(height: 10),
+      Text(
+        title,
+        style: const TextStyle(
+          fontSize: 23,
+          fontWeight: FontWeight.w700,
+          color: _forecastInk,
+        ),
+      ),
+      const SizedBox(height: 7),
+      Text(
+        subtitle,
+        style: const TextStyle(
+          fontSize: 12,
+          height: 1.5,
+          color: _forecastMuted,
+        ),
+      ),
+    ],
+  );
+
+  Widget _drawerFact(String label, String value) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 14),
+    child: Row(
+      children: [
+        Expanded(
+          child: Text(
+            label,
+            style: const TextStyle(fontSize: 12, color: _forecastMuted),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Flexible(
+          child: Text(
+            value,
+            textAlign: TextAlign.right,
+            style: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: _forecastInk,
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+
+  Widget _drawerNote(String message) => Container(
+    padding: const EdgeInsets.all(13),
+    decoration: BoxDecoration(
+      color: const Color(0xFFFFF6E9),
+      border: Border.all(color: const Color(0xFFF0D5A8)),
+      borderRadius: BorderRadius.circular(9),
+    ),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Icon(LucideIcons.info, size: 16, color: Color(0xFF86622C)),
+        const SizedBox(width: 9),
+        Expanded(
+          child: Text(
+            message,
+            style: const TextStyle(
+              fontSize: 12,
+              height: 1.5,
+              color: Color(0xFF86622C),
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+
+  Widget _drawerPrimary(String label, _ForecastDrawerMode mode) => SizedBox(
+    width: double.infinity,
+    child: FilledButton(
+      onPressed: () => _switchForecastPanel(mode),
+      style: FilledButton.styleFrom(
+        backgroundColor: _forecastAccentDark,
+        minimumSize: const Size(0, 43),
+      ),
+      child: Text(label),
+    ),
+  );
+
+  Widget _drawerSecondary(String label, _ForecastDrawerMode mode) => SizedBox(
+    width: double.infinity,
+    child: OutlinedButton(
+      onPressed: () => _switchForecastPanel(mode),
+      child: Text(label),
+    ),
+  );
+
+  Widget _buildProductReviewDrawer() {
+    final item = _selectedItem;
+    final row = _drawerDecisionRow;
+    if (item == null || row == null) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _drawerHeading(
+          '${_forecastMonthYear(_snapshotOverview).toUpperCase()} · DECISION REVIEW',
+          'Review before purchasing',
+          '${item.name} · ${item.sku}',
+        ),
+        const SizedBox(height: 22),
+        Container(
+          padding: const EdgeInsets.all(17),
+          decoration: BoxDecoration(
+            color: _forecastAccentSoft,
+            borderRadius: BorderRadius.circular(11),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'SUGGESTED QUANTITY',
+                style: TextStyle(
+                  fontSize: 10,
+                  letterSpacing: 1,
+                  fontWeight: FontWeight.w700,
+                  color: _forecastMuted,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                row.suggestedLabel,
+                style: const TextStyle(
+                  fontSize: 27,
+                  fontWeight: FontWeight.w700,
+                  color: _forecastAccentDark,
+                ),
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                'Preliminary guidance',
+                style: TextStyle(fontSize: 12, color: _forecastMuted),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 22),
+        const Text(
+          'What the recommendation uses',
+          style: TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
+            color: _forecastInk,
+          ),
+        ),
+        _drawerFact('Available stock', row.stockLabel),
+        const Divider(height: 1, color: _forecastLine),
+        _drawerFact('Expected demand · 28 days', row.demandLabel),
+        const Divider(height: 1, color: _forecastLine),
+        _drawerFact('Suggested quantity to review', row.suggestedLabel),
+        const SizedBox(height: 20),
+        const Text(
+          'Check before placing an order',
+          style: TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
+            color: _forecastInk,
+          ),
+        ),
+        const SizedBox(height: 12),
+        _guideStep(
+          '1',
+          'Count physical stock',
+          'Confirm what is actually saleable today.',
+        ),
+        _guideStep(
+          '2',
+          'Check supplier terms',
+          'Confirm availability, delivery date, and price.',
+        ),
+        _guideStep(
+          '3',
+          'Review restocking inputs',
+          'Check lead time and any confirmed incoming stock.',
+        ),
+        const SizedBox(height: 10),
+        _drawerNote(
+          'This screen reviews the suggestion. It does not create an order.',
+        ),
+        const SizedBox(height: 20),
+        _drawerPrimary(
+          'Advanced product analysis',
+          _ForecastDrawerMode.productAdvanced,
+        ),
+        const SizedBox(height: 8),
+        _drawerSecondary(
+          'Back to decision summary',
+          _ForecastDrawerMode.product,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildProductAdvancedDrawer() {
+    final item = _selectedItem;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _drawerHeading(
+          'ADVANCED PRODUCT ANALYSIS',
+          'Explore the evidence',
+          '${item?.name ?? 'Selected product'} · Technical details for this product',
+        ),
+        const SizedBox(height: 21),
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: _forecastAccentSoft,
+            borderRadius: BorderRadius.circular(9),
+          ),
+          child: const Text(
+            'The product decision stays available when you return. Choose the evidence you want to inspect.',
+            style: TextStyle(fontSize: 12, height: 1.5, color: _forecastBody),
+          ),
+        ),
+        const SizedBox(height: 17),
+        _advancedDrawerItem(
+          LucideIcons.chartNoAxesCombined,
+          'Product forecast',
+          'Saved demand, timing, and sales evidence',
+          () => _switchForecastPanel(_ForecastDrawerMode.productForecast),
+        ),
+        _advancedDrawerItem(
+          LucideIcons.arrowLeftRight,
+          'Compare models',
+          'See why estimates can disagree',
+          () => _switchForecastPanel(_ForecastDrawerMode.modelComparison),
+        ),
+        const SizedBox(height: 9),
+        _drawerNote(
+          'Technical evidence is separate from the suggested purchase decision.',
+        ),
+        const SizedBox(height: 20),
+        _drawerSecondary('Back to decision review', _ForecastDrawerMode.review),
+      ],
+    );
+  }
+
+  Widget _buildProductForecastDrawer() {
+    final item = _selectedItem;
+    final analysis = _snapshotProduct?.status == 'completed' ? _analysis : null;
+    final forecast = analysis?.forecast;
+    final row = _drawerDecisionRow;
+    final daily = forecast?.daily ?? const <ForecastDailyPoint>[];
+    final weekly = List<double>.generate(
+      4,
+      (week) => daily
+          .skip(week * 7)
+          .take(7)
+          .fold<double>(0, (sum, point) => sum + point.quantity),
+    );
+    final peak = weekly.fold<double>(0, max);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _drawerHeading(
+          'ADVANCED · PRODUCT FORECAST',
+          'Saved demand forecast',
+          '${item?.name ?? 'Selected product'} · ${forecast == null ? _models[_selectedModel] : _snapshotModelLabel(forecast.model)} · 28 days',
+        ),
+        const SizedBox(height: 20),
+        if (_loading) ...[
+          const LinearProgressIndicator(color: _forecastAccent),
+          const SizedBox(height: 12),
+          const Text('Loading saved product forecast…'),
+        ] else if (forecast == null ||
+            forecast.zeroIsUnknownDemand ||
+            daily.length != 28) ...[
+          _drawerNote(
+            _error ??
+                'A usable saved 28-day forecast is unavailable for this product and model.',
+          ),
+        ] else ...[
+          Row(
+            children: [
+              Expanded(
+                child: _drawerMetric(
+                  'EXPECTED DEMAND',
+                  '${_quantity(forecast.totalQuantity)} ${forecast.unit}',
+                ),
+              ),
+              const SizedBox(width: 9),
+              Expanded(
+                child: _drawerMetric(
+                  'CURRENT STOCK',
+                  row?.stockLabel ?? 'Unavailable',
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 18),
+          Container(
+            padding: const EdgeInsets.all(15),
+            decoration: BoxDecoration(
+              border: Border.all(color: _forecastLine),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'Demand over the next four weeks',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: _forecastInk,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                SizedBox(
+                  height: 150,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      for (var index = 0; index < 4; index++)
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 9),
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.end,
+                              children: [
+                                Text(
+                                  _quantity(weekly[index]),
+                                  style: const TextStyle(
+                                    fontSize: 10,
+                                    color: _forecastMuted,
+                                  ),
+                                ),
+                                const SizedBox(height: 5),
+                                Container(
+                                  height: peak == 0
+                                      ? 3
+                                      : max(3, 112 * weekly[index] / peak),
+                                  decoration: const BoxDecoration(
+                                    color: _forecastAccent,
+                                    borderRadius: BorderRadius.vertical(
+                                      top: Radius.circular(5),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1, color: _forecastLine),
+                const SizedBox(height: 7),
+                Row(
+                  children: [
+                    for (var index = 1; index <= 4; index++)
+                      Expanded(
+                        child: Text(
+                          'Week $index',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontSize: 10,
+                            color: _forecastMuted,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 22),
+          const Text(
+            'How to read this',
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w700,
+              color: _forecastInk,
+            ),
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'The saved forecast estimates future demand from sales history. It does not confirm the amount that should be purchased.',
+            style: TextStyle(fontSize: 12, height: 1.5, color: _forecastBody),
+          ),
+          const SizedBox(height: 17),
+          _drawerNote(
+            'Model estimates can differ. Check the comparison before using this forecast to plan a purchase.',
+          ),
+        ],
+        const SizedBox(height: 20),
+        _drawerPrimary('Compare models', _ForecastDrawerMode.modelComparison),
+        const SizedBox(height: 8),
+        _drawerSecondary('Back to decision review', _ForecastDrawerMode.review),
+      ],
+    );
+  }
+
+  Widget _drawerMetric(String label, String value) => Container(
+    padding: const EdgeInsets.all(14),
+    decoration: BoxDecoration(
+      color: _forecastBackground,
+      borderRadius: BorderRadius.circular(9),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(
+            fontSize: 10,
+            fontWeight: FontWeight.w700,
+            color: _forecastMuted,
+          ),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          value,
+          style: const TextStyle(
+            fontSize: 18,
+            fontWeight: FontWeight.w700,
+            color: _forecastInk,
+          ),
+        ),
+      ],
+    ),
+  );
+
+  Widget _buildProductComparisonDrawer() {
+    final item = _selectedItem;
+    final locationId = widget.controller.activeLocationId;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _drawerHeading(
+          'ADVANCED · MODEL COMPARISON',
+          'Why estimates differ',
+          '${item?.name ?? 'Selected product'} · Same product, different models',
+        ),
+        const SizedBox(height: 18),
+        if (item == null || locationId == null)
+          _drawerNote(
+            'Select a product and store location to compare saved models.',
+          )
+        else
+          _RestockDecisionDialog(
+            api: _api(),
+            sessionToken: widget.controller.currentSessionToken,
+            locationId: locationId,
+            productId: item.id,
+            productName: item.name,
+            inventoryUnit: item.unit,
+            selectedModel: _selectedModel,
+            initialSnapshot: _snapshotProduct,
+            embedded: true,
+          ),
+        const SizedBox(height: 16),
+        _drawerSecondary(
+          'View product forecast',
+          _ForecastDrawerMode.productForecast,
+        ),
+        const SizedBox(height: 8),
+        _drawerSecondary('Back to decision review', _ForecastDrawerMode.review),
+      ],
+    );
+  }
+
+  Widget _advancedDrawerItem(
+    IconData icon,
+    String title,
+    String description,
+    VoidCallback onTap,
+  ) => Padding(
+    padding: const EdgeInsets.only(bottom: 10),
+    child: Material(
+      color: _forecastBackground,
+      borderRadius: BorderRadius.circular(11),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(11),
+        child: Padding(
+          padding: const EdgeInsets.all(15),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(icon, color: _forecastAccentDark, size: 20),
+              const SizedBox(width: 13),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: _forecastInk,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      description,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        height: 1.4,
+                        color: _forecastMuted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Icon(
+                LucideIcons.chevronRight,
+                size: 16,
+                color: _forecastMuted,
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Widget _guideStep(String number, String title, String description) => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: _forecastBackground,
+        border: Border.all(color: _forecastLine),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            number,
+            style: const TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w800,
+              color: _forecastAccentDark,
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: _forecastInk,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  description,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    height: 1.4,
+                    color: _forecastMuted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  void _openProductDecisionDrawer(String productId) {
+    if (!_items.any((item) => item.id == productId)) return;
+    _decisionSupportAutoOpenProductId = null;
+    _selectProduct(productId, loadForecast: true);
+    _openForecastPanel(_ForecastDrawerMode.product);
+  }
+
+  void _openAdvancedSection(_ForecastAdvancedSection section) {
+    _closeForecastPanel();
+    setState(() {
+      _advancedSection = section;
+      _selectedView = _ForecastingView.jobs;
+      if (section == _ForecastAdvancedSection.accuracy) {
+        _selectedTrackingSection = _TrackingSection.accuracy;
+      }
+    });
+    if (section == _ForecastAdvancedSection.accuracy) {
+      unawaited(_loadForecastPerformance());
+    } else if (section == _ForecastAdvancedSection.product &&
+        _selectedProductId != null) {
+      unawaited(_loadAnalysis());
+    }
+  }
+
+  Widget _buildAdvancedView() => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      TextButton.icon(
+        onPressed: () => _selectForecastView(_ForecastingView.overview),
+        icon: const Icon(LucideIcons.arrowLeft, size: 16),
+        label: const Text('Back to purchasing decisions'),
+      ),
+      const SizedBox(height: 12),
+      Text(
+        switch (_advancedSection) {
+          _ForecastAdvancedSection.charts => 'Charts and model details',
+          _ForecastAdvancedSection.product => 'Advanced product forecast',
+          _ForecastAdvancedSection.accuracy => 'Forecast accuracy',
+          _ForecastAdvancedSection.jobs => 'Forecast jobs',
+        },
+        style: const TextStyle(
+          fontSize: 21,
+          fontWeight: FontWeight.w700,
+          color: _forecastInk,
+        ),
+      ),
+      const SizedBox(height: 16),
+      switch (_advancedSection) {
+        _ForecastAdvancedSection.charts => _buildOverviewView(
+          advancedOnly: true,
+        ),
+        _ForecastAdvancedSection.product => _buildProductForecastView(
+          advancedOnly: true,
+        ),
+        _ForecastAdvancedSection.accuracy => _buildTrackingView(
+          inAdvanced: true,
+        ),
+        _ForecastAdvancedSection.jobs => ForecastJobsView(
+          key: _forecastJobsKey,
+          api: _api(),
+          sessionToken: widget.controller.currentSessionToken,
+          active: widget.isActive,
+        ),
+      },
+    ],
+  );
 
   Widget _buildHeaderRefreshControl() {
     if (_historicalEvaluationMode) {
       return IconButton(
         tooltip: 'Refresh frozen historical evaluation',
         onPressed: () => setState(() => _historicalRefresh++),
-        icon: const Icon(LucideIcons.refreshCw, size: 18, color: _forecastAccent),
+        icon: const Icon(
+          LucideIcons.refreshCw,
+          size: 18,
+          color: _forecastAccent,
+        ),
       );
     }
     final VoidCallback? refresh = switch (_selectedView) {
-      _ForecastingView.overview => _overviewLoading ? null :
-        () => unawaited(_refreshOverviewReads()),
-      _ForecastingView.product => _loading || _selectedProductId == null ? null :
-        () { unawaited(_loadAnalysis(forceRefresh: true));
-          unawaited(_loadProductMonitoring(refreshActualSales: true)); },
-      _ForecastingView.tracking => _selectedProductId == null ||
-          _recommendationTrackingLoading || _forecastPerformanceLoading ? null :
-        () {
-          if (_selectedTrackingSection == _TrackingSection.records) {
-            unawaited(_loadRecommendationTracking(forceRefresh: true));
-          } else {
-            unawaited(_loadForecastPerformance(forceRefresh: true));
-          }
-        },
+      _ForecastingView.overview =>
+        _overviewLoading ? null : () => unawaited(_refreshOverviewReads()),
+      _ForecastingView.product =>
+        _loading || _selectedProductId == null
+            ? null
+            : () {
+                unawaited(_loadAnalysis(forceRefresh: true));
+                unawaited(_loadProductMonitoring(refreshActualSales: true));
+              },
+      _ForecastingView.tracking =>
+        (_selectedTrackingSection == _TrackingSection.records &&
+                    _selectedProductId == null) ||
+                _recommendationTrackingLoading ||
+                _forecastPerformanceLoading
+            ? null
+            : () {
+                if (_selectedTrackingSection == _TrackingSection.records) {
+                  unawaited(_loadRecommendationTracking(forceRefresh: true));
+                } else {
+                  unawaited(_loadForecastPerformance(forceRefresh: true));
+                }
+              },
       _ForecastingView.jobs => () {
         _forecastJobsKey.currentState?.refresh();
       },
     };
-    final tooltip = switch (_selectedView) {
-      _ForecastingView.overview => 'Refresh saved forecast status',
-      _ForecastingView.product => 'Refresh product forecast status',
-      _ForecastingView.tracking => 'Refresh tracking data',
-      _ForecastingView.jobs => 'Refresh job statuses',
-    };
-    return IconButton(tooltip: tooltip, onPressed: refresh,
-      icon: const Icon(LucideIcons.refreshCw, size: 18,
-        color: _forecastAccent));
+    return OutlinedButton.icon(
+      onPressed: refresh,
+      icon: const Icon(LucideIcons.refreshCw, size: 15),
+      label: Text(
+        _selectedView == _ForecastingView.jobs
+            ? 'Refresh jobs'
+            : 'Refresh forecast',
+      ),
+      style: OutlinedButton.styleFrom(
+        foregroundColor: _forecastInk,
+        side: const BorderSide(color: _forecastLine),
+      ),
+    );
   }
 
   String _overviewCoverageInformation() {
@@ -2167,41 +3641,70 @@ class _ForecastingPageState extends State<ForecastingPage> {
     if (page == null) {
       return 'Forecast coverage information appears when saved results load. Totals cover only the selected products on this page, not the entire store. Charts retain original saved forecast dates.';
     }
-    return '${page.items.any((item) => item.status == 'stale') ? 'Some saved forecasts are stale.' : page.items.every((item) => item.status == 'completed') && page.items.isNotEmpty ? 'All displayed forecasts are current.' : 'Some forecasts are missing, unavailable, or pending.'} Totals cover only the selected products on this page, not the entire store. Charts retain original saved forecast dates.';
+    return '${page.items.any((item) => item.status == 'stale')
+        ? 'Some saved forecasts are stale.'
+        : page.items.every((item) => item.status == 'completed') && page.items.isNotEmpty
+        ? 'All displayed forecasts are current.'
+        : 'Some forecasts are missing, unavailable, or pending.'} Totals cover only the selected products on this page, not the entire store. Charts retain original saved forecast dates.';
   }
 
   Widget _buildHistoricalEvaluationView() {
     final api = _api();
     final digest = _currentSessionDigest();
     final location = widget.controller.activeLocationId;
-    if (api is! FrozenReceiptEvaluationService || digest == null || location == null || !widget.isActive) {
-      return const Text('Historical evaluation requires an active Admin session.');
+    if (api is! FrozenReceiptEvaluationService ||
+        digest == null ||
+        location == null ||
+        !widget.isActive) {
+      return const Text(
+        'Historical evaluation requires an active Admin session.',
+      );
     }
     return _FrozenReceiptEvaluationPanel(
       key: ValueKey('frozen-$location-$digest-$_historicalRefresh'),
       api: api as FrozenReceiptEvaluationService,
       jobsApi: api as ForecastingApiService,
       locationId: location,
-      products: _items.where((item) => item.locationId == null || item.locationId == location).toList(growable: false),
+      products: _items
+          .where(
+            (item) => item.locationId == null || item.locationId == location,
+          )
+          .toList(growable: false),
       sessionToken: widget.controller.currentSessionToken,
       view: _selectedView,
-      onViewAccuracy: () => setState(() => _selectedView = _ForecastingView.tracking),
-      onViewProduct: () => setState(() => _selectedView = _ForecastingView.product),
+      onViewAccuracy: () =>
+          setState(() => _selectedView = _ForecastingView.tracking),
+      onViewProduct: () =>
+          setState(() => _selectedView = _ForecastingView.product),
     );
   }
 
   Future<void> _showHistoricalSimulation() async {
     final api = _api();
     if (api is! HistoricalForecastService) {
-      AppToast.error(context, 'Historical Simulation is unavailable for this API client.');
+      AppToast.error(
+        context,
+        'Historical Simulation is unavailable for this API client.',
+      );
       return;
     }
     final historicalApi = api as HistoricalForecastService;
-    final products = _items.where((item) => item.locationId == null ||
-        item.locationId == widget.controller.activeLocationId).toList();
+    final products = _items
+        .where(
+          (item) =>
+              item.locationId == null ||
+              item.locationId == widget.controller.activeLocationId,
+        )
+        .toList();
     if (products.isEmpty) return;
-    await showDialog<void>(context: context, builder: (_) => _HistoricalSimulationDialog(
-      products: products, api: historicalApi, sessionToken: widget.controller.currentSessionToken));
+    await showDialog<void>(
+      context: context,
+      builder: (_) => _HistoricalSimulationDialog(
+        products: products,
+        api: historicalApi,
+        sessionToken: widget.controller.currentSessionToken,
+      ),
+    );
   }
 
   Future<void> _prepareVisibleForecasts() async {
@@ -2209,110 +3712,192 @@ class _ForecastingPageState extends State<ForecastingPage> {
     if (page == null || _preparingVisible) return;
     setState(() => _preparingVisible = true);
     try {
-      await _reactivelyPrepare(_selectedOverviewPageItems(page), overview: true);
+      await _reactivelyPrepare(
+        _selectedOverviewPageItems(page),
+        overview: true,
+      );
     } finally {
       if (mounted) setState(() => _preparingVisible = false);
     }
   }
 
-  Widget _buildOverviewView() => Column(
+  Widget _buildOverviewView({bool advancedOnly = false}) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       if (_useSavedForecasts) ...[
-        if (_snapshotOverview != null && reactiveForecastCandidates(
-            _selectedOverviewPageItems(_snapshotOverview!), model: _selectedModel,
-            locationId: widget.controller.activeLocationId).isNotEmpty)
-          Align(alignment: Alignment.centerRight, child: TextButton(
-            onPressed: _preparingVisible || _overviewLoading ? null : _prepareVisibleForecasts,
-            child: Text(_preparingVisible ? 'Preparing…' : 'Prepare missing forecasts (bounded batch)'))),
-        Align(alignment: Alignment.centerRight, child: TextButton(
-          onPressed: _items.isEmpty ? null : _showHistoricalSimulation,
-          child: const Text('Historical Simulation'))),
-        if (_reactiveMessage != null) Padding(
-          padding: const EdgeInsets.only(bottom: 8), child: Text(_reactiveMessage!,
-            style: const TextStyle(fontSize: 12, color: _forecastMuted))),
-        ForecastOverviewDashboard(
-          snapshot: _snapshotOverview == null ? null : _savedPortfolio(_snapshotOverview!),
-          restockPage: _storeRestockPage,
-          restockLoading: _storeRestockLoading,
-          restockError: _storeRestockError,
-          onShowRestockPriorities: () => _showRestockPrioritiesModal(),
-          onShowRestockGuide: () => _showRestockPrioritiesModal(showGuide: true),
-          onSelectRestockProduct: _openRestockProductForecast,
-          onShowSalesHistory: _showSalesHistoryModal,
-          savedPage: _snapshotOverview,
-          monitoringCycles: _overviewMonitoringCycles,
-          monitoringLoading: _overviewMonitoringLoading,
-          monitoringError: _overviewMonitoringError,
-          analyses: {for (final item in _snapshotOverview?.items ?? const <ForecastSnapshotItem>[])
-            if (item.analysis != null) item.productId: item.analysis!},
-          selectedModel: _selectedModel,
-          products: _items.where((item) => item.locationId == null ||
-              item.locationId == widget.controller.activeLocationId).toList(growable: false),
-          selectedScopeKey: _selectedOverviewScopeKey,
-          onScopeChanged: (value) {
-            _ForecastDefinition.dismissOpen();
-            _OverviewScope? chosen;
-            if (_snapshotOverview case final page?) {
-              for (final scope in _savedScopes(page, _items.where((item) =>
-                  item.locationId == null ||
-                  item.locationId == widget.controller.activeLocationId).toList(growable: false))) {
-                if (scope.key == value) { chosen = scope; break; }
-              }
-            }
-            setState(() {
-              _selectedOverviewScopeKey = value;
-              _storeRestockGeneration++;
-              _storeRestockPage = null;
-              _storeRestockRequestKey = null;
-            });
-            if (chosen != null) {
-              var search = '';
-              if (chosen.kind == _OverviewScopeKind.product) {
-                for (final item in _items) {
-                  if (item.id == chosen.productIds.first) {
-                    search = item.sku.trim().isEmpty ? item.name : item.sku;
+        if (!advancedOnly && !_showAllProducts)
+          ForecastRestockBoard(
+            snapshotPage: _snapshotOverview,
+            priorityPage: _storeRestockPage,
+            loading:
+                _storeRestockPage == null &&
+                (_overviewLoading || _storeRestockLoading),
+            error: _storeRestockError ?? _snapshotError,
+            onOpenProduct: _openProductDecisionDrawer,
+            onSeeAllProducts: () => setState(() => _showAllProducts = true),
+            onShowGuide: () => _openForecastPanel(_ForecastDrawerMode.guide),
+          ),
+        if (!advancedOnly && _showAllProducts)
+          ForecastDecisionMatrix(
+            snapshotPage: _snapshotOverview,
+            priorityPage: _storeRestockPage,
+            loading: _overviewLoading,
+            priorityLoading: _storeRestockLoading,
+            error: _snapshotError,
+            priorityError: _storeRestockError,
+            onOpenProduct: _openProductDecisionDrawer,
+            onRefresh: _refreshOverviewReads,
+            onShowAllPriorities: _showRestockPrioritiesModal,
+            showAllProducts: _showAllProducts,
+          ),
+        if (advancedOnly) ...[
+          if (_snapshotOverview != null &&
+              reactiveForecastCandidates(
+                _selectedOverviewPageItems(_snapshotOverview!),
+                model: _selectedModel,
+                locationId: widget.controller.activeLocationId,
+              ).isNotEmpty)
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: _preparingVisible || _overviewLoading
+                    ? null
+                    : _prepareVisibleForecasts,
+                child: Text(
+                  _preparingVisible
+                      ? 'Preparing…'
+                      : 'Prepare missing forecasts (bounded batch)',
+                ),
+              ),
+            ),
+          if (_reactiveMessage != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(
+                _reactiveMessage!,
+                style: const TextStyle(fontSize: 12, color: _forecastMuted),
+              ),
+            ),
+          ForecastOverviewDashboard(
+            snapshot: _snapshotOverview == null
+                ? null
+                : _savedPortfolio(_snapshotOverview!),
+            restockPage: _storeRestockPage,
+            restockLoading: _storeRestockLoading,
+            restockError: _storeRestockError,
+            onShowRestockPriorities: () => _showRestockPrioritiesModal(),
+            onShowRestockGuide: () =>
+                _showRestockPrioritiesModal(showGuide: true),
+            onSelectRestockProduct: _openRestockProductForecast,
+            onShowSalesHistory: _showSalesHistoryModal,
+            savedPage: _snapshotOverview,
+            monitoringCycles: _overviewMonitoringCycles,
+            monitoringLoading: _overviewMonitoringLoading,
+            monitoringError: _overviewMonitoringError,
+            analyses: {
+              for (final item
+                  in _snapshotOverview?.items ?? const <ForecastSnapshotItem>[])
+                if (item.analysis != null) item.productId: item.analysis!,
+            },
+            selectedModel: _selectedModel,
+            products: _items
+                .where(
+                  (item) =>
+                      item.locationId == null ||
+                      item.locationId == widget.controller.activeLocationId,
+                )
+                .toList(growable: false),
+            selectedScopeKey: _selectedOverviewScopeKey,
+            onScopeChanged: (value) {
+              _ForecastDefinition.dismissOpen();
+              _OverviewScope? chosen;
+              if (_snapshotOverview case final page?) {
+                for (final scope in _savedScopes(
+                  page,
+                  _items
+                      .where(
+                        (item) =>
+                            item.locationId == null ||
+                            item.locationId ==
+                                widget.controller.activeLocationId,
+                      )
+                      .toList(growable: false),
+                )) {
+                  if (scope.key == value) {
+                    chosen = scope;
                     break;
                   }
                 }
               }
-              if (chosen.key == value) {
-                _snapshotUnit = chosen.unit;
-                _snapshotSearch = search;
-                _snapshotPageNumber = 1;
-                unawaited(_loadSnapshotOverview());
+              setState(() {
+                _selectedOverviewScopeKey = value;
+                _storeRestockGeneration++;
+                _storeRestockPage = null;
+                _storeRestockRequestKey = null;
+              });
+              if (chosen != null) {
+                var search = '';
+                if (chosen.kind == _OverviewScopeKind.product) {
+                  for (final item in _items) {
+                    if (item.id == chosen.productIds.first) {
+                      search = item.sku.trim().isEmpty ? item.name : item.sku;
+                      break;
+                    }
+                  }
+                }
+                if (chosen.key == value) {
+                  _snapshotUnit = chosen.unit;
+                  _snapshotSearch = search;
+                  _snapshotPageNumber = 1;
+                  unawaited(_loadSnapshotOverview());
+                }
               }
-            }
-          },
-          controls: _buildOverviewControls(),
-          selectedWindow: _selectedWindow,
-          onWindowChanged: (value) => setState(() => _selectedWindow = value),
-          loading: _overviewLoading,
-          error: _snapshotError,
-          onRetry: _refreshOverviewReads,
-          onSelectProduct: _openProductForecast,
-          onViewForecastAccuracy: _showForecastAccuracy,
-        ),
-        if (_snapshotOverview case final page?)
-          Row(children: [
-            IconButton(tooltip: 'Previous page',
-              onPressed: _overviewLoading || page.page <= 1 ? null : () {
-                _snapshotPageNumber--; unawaited(_loadSnapshotOverview());
-              }, icon: const Icon(LucideIcons.chevronLeft)),
-            Flexible(child: Text(
-              page.items.isEmpty
-                  ? 'Showing 0 of ${page.totalCount} products matching the current filter · Page ${page.page} of ${max(1, page.pageCount)}'
-                  : 'Showing ${(page.page - 1) * page.pageSize + 1}–${min(page.totalCount, (page.page - 1) * page.pageSize + page.items.length)} of ${page.totalCount} products matching the current filter · Page ${page.page} of ${max(1, page.pageCount)}',
-              style: const TextStyle(fontSize: 12, color: _forecastMuted),
-            )),
-            IconButton(tooltip: 'Next page',
-              onPressed: _overviewLoading || page.page >= page.pageCount ? null : () {
-                _snapshotPageNumber++; unawaited(_loadSnapshotOverview());
-              }, icon: const Icon(LucideIcons.chevronRight)),
-
-          ]),
-      ]
-      else ...[
+            },
+            controls: _buildOverviewControls(),
+            selectedWindow: _selectedWindow,
+            onWindowChanged: (value) => setState(() => _selectedWindow = value),
+            loading: _overviewLoading,
+            error: _snapshotError,
+            onRetry: _refreshOverviewReads,
+            onSelectProduct: _openProductForecast,
+            onViewForecastAccuracy: _showForecastAccuracy,
+          ),
+        ],
+        if (!advancedOnly)
+          if (_snapshotOverview case final page?)
+            Row(
+              children: [
+                IconButton(
+                  tooltip: 'Previous page',
+                  onPressed: _overviewLoading || page.page <= 1
+                      ? null
+                      : () {
+                          _snapshotPageNumber--;
+                          unawaited(_loadSnapshotOverview());
+                        },
+                  icon: const Icon(LucideIcons.chevronLeft),
+                ),
+                Flexible(
+                  child: Text(
+                    page.items.isEmpty
+                        ? 'Showing 0 of ${page.totalCount} products matching the current filter · Page ${page.page} of ${max(1, page.pageCount)}'
+                        : 'Showing ${(page.page - 1) * page.pageSize + 1}–${min(page.totalCount, (page.page - 1) * page.pageSize + page.items.length)} of ${page.totalCount} products matching the current filter · Page ${page.page} of ${max(1, page.pageCount)}',
+                    style: const TextStyle(fontSize: 12, color: _forecastMuted),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Next page',
+                  onPressed: _overviewLoading || page.page >= page.pageCount
+                      ? null
+                      : () {
+                          _snapshotPageNumber++;
+                          unawaited(_loadSnapshotOverview());
+                        },
+                  icon: const Icon(LucideIcons.chevronRight),
+                ),
+              ],
+            ),
+      ] else ...[
         if (_overviewLoading) ...[
           _OverviewLoadingProgress(
             completed: _overviewCompletedCount,
@@ -2350,26 +3935,46 @@ class _ForecastingPageState extends State<ForecastingPage> {
   Future<void> _loadProductMonitoring({bool refreshActualSales = false}) async {
     final productId = _selectedProductId;
     final locationId = widget.controller.activeLocationId;
-    if (!mounted || !widget.isActive || productId == null || locationId == null) return;
-    final key = '$locationId|$productId|$_selectedModel|${_manilaToday().toIso8601String()}|${_currentSessionDigest()}';
-    if ((_productMonitoringLoading && !refreshActualSales) || (!refreshActualSales &&
-        _productMonitoringKey == key && _productMonitoringCycle != null)) return;
+    if (!mounted || !widget.isActive || productId == null || locationId == null)
+      return;
+    final key =
+        '$locationId|$productId|$_selectedModel|${_manilaToday().toIso8601String()}|${_currentSessionDigest()}';
+    if ((_productMonitoringLoading && _productMonitoringKey == key) ||
+        (!refreshActualSales &&
+            _productMonitoringKey == key &&
+            _productMonitoringCycle != null))
+      return;
     final generation = ++_productMonitoringGeneration;
     final model = _selectedModel;
-    setState(() { _productMonitoringLoading = true;
+    setState(() {
+      _productMonitoringLoading = true;
       if (_productMonitoringKey != key) _productMonitoringCycle = null;
-      _productMonitoringError = null; });
+      _productMonitoringKey = key;
+      _productMonitoringError = null;
+    });
     try {
       final response = await _api().loadMonitoringCycles(
-        productIds: [productId], locationId: locationId,
-        sessionToken: widget.controller.currentSessionToken, model: model,
-        refreshActualSales: refreshActualSales);
-      if (!mounted || generation != _productMonitoringGeneration ||
-          productId != _selectedProductId || model != _selectedModel) return;
-      final items = (response['items'] as List? ?? const []).whereType<Map>().toList();
+        productIds: [productId],
+        locationId: locationId,
+        sessionToken: widget.controller.currentSessionToken,
+        model: model,
+        refreshActualSales: refreshActualSales,
+      );
+      if (!mounted ||
+          generation != _productMonitoringGeneration ||
+          productId != _selectedProductId ||
+          model != _selectedModel)
+        return;
+      final items = (response['items'] as List? ?? const [])
+          .whereType<Map>()
+          .toList();
       setState(() {
-        _productMonitoringCycle = items.isEmpty ? null : (Map<String, dynamic>.from(items.first)
-          ..['as_of_business_date'] = response['as_of_business_date']);
+        _productMonitoringCycle = items.isEmpty
+            ? null
+            : (_retainVerifiedHistoricalSales(
+                Map<String, dynamic>.from(items.first),
+                locationId,
+              )..['as_of_business_date'] = response['as_of_business_date']);
         _productMonitoringKey = key;
       });
     } on ForecastApiException catch (error) {
@@ -2378,7 +3983,9 @@ class _ForecastingPageState extends State<ForecastingPage> {
       }
     } catch (_) {
       if (mounted && generation == _productMonitoringGeneration) {
-        setState(() => _productMonitoringError = 'Monitoring forecast is unavailable.');
+        setState(
+          () => _productMonitoringError = 'Monitoring forecast is unavailable.',
+        );
       }
     } finally {
       if (mounted && generation == _productMonitoringGeneration) {
@@ -2387,46 +3994,95 @@ class _ForecastingPageState extends State<ForecastingPage> {
     }
   }
 
-  Future<void> _loadOverviewMonitoring(List<String> productIds,
-      {bool refreshActualSales = false}) async {
+  Future<void> _loadOverviewMonitoring(
+    List<String> productIds, {
+    bool refreshActualSales = false,
+  }) async {
     final locationId = widget.controller.activeLocationId;
-    if (!mounted || !widget.isActive || _selectedView != _ForecastingView.overview ||
-        locationId == null || productIds.isEmpty) return;
+    if (!mounted ||
+        !widget.isActive ||
+        _selectedView != _ForecastingView.overview ||
+        locationId == null ||
+        productIds.isEmpty)
+      return;
     final ids = productIds.toSet().take(50).toList()..sort();
     final model = _selectedModel;
-    final key = '$locationId|$model|${ids.join(',')}|${_manilaToday().toIso8601String()}|${_currentSessionDigest()}';
-    if (_overviewMonitoringLoading && _overviewMonitoringKey == key && !refreshActualSales) return;
-    if (!refreshActualSales && _overviewMonitoringKey == key &&
-        _overviewMonitoringCycles.isNotEmpty) return;
+    final key = _overviewCycleKey(locationId, model, ids);
+    if (refreshActualSales) _overviewMonitoringModelCache.remove(key);
+    if (_overviewMonitoringLoading && _overviewMonitoringKey == key) return;
+    if (!refreshActualSales &&
+        _overviewMonitoringKey == key &&
+        _overviewMonitoringCycles.isNotEmpty)
+      return;
     final generation = ++_overviewMonitoringGeneration;
-    setState(() { _overviewMonitoringLoading = true;
+    setState(() {
+      _overviewMonitoringLoading = true;
       if (_overviewMonitoringKey != key) _overviewMonitoringCycles = const {};
-      _overviewMonitoringKey = key; _overviewMonitoringError = null; });
+      _overviewMonitoringKey = key;
+      _overviewMonitoringError = null;
+    });
     try {
       final response = await _api().loadMonitoringCycles(
-        productIds: ids, locationId: locationId,
-        sessionToken: widget.controller.currentSessionToken, model: model,
-        refreshActualSales: refreshActualSales);
-      if (!mounted || generation != _overviewMonitoringGeneration ||
-          model != _selectedModel || locationId != widget.controller.activeLocationId) return;
+        productIds: ids,
+        locationId: locationId,
+        sessionToken: widget.controller.currentSessionToken,
+        model: model,
+        refreshActualSales: refreshActualSales,
+      );
+      if (!mounted ||
+          generation != _overviewMonitoringGeneration ||
+          model != _selectedModel ||
+          locationId != widget.controller.activeLocationId)
+        return;
       final items = (response['items'] as List? ?? const []).whereType<Map>();
       setState(() {
         _overviewMonitoringCycles = {
           for (final item in items)
             if (item['product_id'] != null)
-              item['product_id'].toString(): (Map<String, dynamic>.from(item)
-                ..['as_of_business_date'] = response['as_of_business_date']),
+              item['product_id'].toString(): (_retainVerifiedHistoricalSales(
+                Map<String, dynamic>.from(item),
+                locationId,
+              )..['as_of_business_date'] = response['as_of_business_date']),
         };
         _overviewMonitoringKey = key;
       });
+      if (_overviewModelCacheEnabled &&
+          _overviewMonitoringCycles.length == ids.length &&
+          _overviewMonitoringCycles.values.every(
+            (cycle) =>
+                cycle['cycle_status'] == 'completed' &&
+                cycle['actual_sales_error'] == null &&
+                cycle['actual_sales_cache_note'] == null &&
+                cycle['actual_sales_classification'] == 'simulation' &&
+                _monitoringDailyPoints(cycle, 'actual_sales').length == 28,
+          )) {
+        if (_overviewMonitoringModelCache.length >= 8) {
+          _overviewMonitoringModelCache.remove(
+            _overviewMonitoringModelCache.keys.first,
+          );
+        }
+        _overviewMonitoringModelCache[key] = (
+          cycles: Map<String, Map<String, dynamic>>.unmodifiable(
+            _overviewMonitoringCycles,
+          ),
+          loadedAt: DateTime.now(),
+        );
+      } else {
+        _overviewMonitoringModelCache.remove(key);
+      }
     } on ForecastApiException catch (error) {
       if (mounted && generation == _overviewMonitoringGeneration) {
-        setState(() { _overviewMonitoringError = error.message; _overviewMonitoringKey = null; });
+        setState(() {
+          _overviewMonitoringError = error.message;
+          _overviewMonitoringKey = null;
+        });
       }
     } catch (_) {
       if (mounted && generation == _overviewMonitoringGeneration) {
-        setState(() { _overviewMonitoringError = 'Monitoring forecasts are unavailable.';
-          _overviewMonitoringKey = null; });
+        setState(() {
+          _overviewMonitoringError = 'Monitoring forecasts are unavailable.';
+          _overviewMonitoringKey = null;
+        });
       }
     } finally {
       if (mounted && generation == _overviewMonitoringGeneration) {
@@ -2434,78 +4090,217 @@ class _ForecastingPageState extends State<ForecastingPage> {
       }
     }
   }
+
+  Map<String, dynamic> _retainVerifiedHistoricalSales(
+    Map<String, dynamic> cycle,
+    String locationId,
+  ) {
+    if (locationId != '5720f8c6-63e4-4422-924c-f12e096dcebb' ||
+        _manilaToday() != DateTime.utc(2025, 9, 11) ||
+        cycle['forecast_start_date'] != '2025-08-14' ||
+        cycle['forecast_end_date'] != '2025-09-10' ||
+        cycle['product_id'] == null ||
+        cycle['inventory_unit'] == null) {
+      return cycle;
+    }
+    final key =
+        '$locationId|${cycle['product_id']}|${cycle['inventory_unit']}|'
+        '${cycle['forecast_start_date']}|${cycle['forecast_end_date']}|'
+        '${_currentSessionDigest()}';
+    final raw = cycle['actual_sales'];
+    final valid =
+        cycle['actual_sales_classification'] == 'simulation' &&
+        cycle['actual_sales_error'] == null &&
+        raw is List &&
+        raw.length == 28 &&
+        List.generate(
+          28,
+          (index) => DateTime.utc(2025, 8, 14 + index),
+        ).asMap().entries.every((entry) {
+          final row = raw[entry.key];
+          final quantity = row is Map
+              ? double.tryParse(row['quantity']?.toString() ?? '')
+              : null;
+          return row is Map &&
+              row['date'] ==
+                  _businessDate(
+                    entry.value,
+                  ).toIso8601String().substring(0, 10) &&
+              quantity != null &&
+              quantity.isFinite &&
+              quantity >= 0 &&
+              row['partial'] != true;
+        });
+    if (valid) {
+      if (_verifiedHistoricalSalesCache.length >= 150) {
+        _verifiedHistoricalSalesCache.clear();
+      }
+      _verifiedHistoricalSalesCache[key] = [
+        for (final row in raw) Map<String, dynamic>.from(row as Map),
+      ];
+    } else if (cycle['actual_sales_error'] != null &&
+        _verifiedHistoricalSalesCache.containsKey(key)) {
+      cycle['actual_sales'] = _verifiedHistoricalSalesCache[key];
+      cycle['actual_sales_classification'] = 'simulation';
+      cycle.remove('actual_sales_error');
+      cycle['actual_sales_cache_note'] =
+          'Showing previously verified historical sales while a fresh read is unavailable.';
+    } else if (cycle['actual_sales_error'] == null) {
+      // An explicit incomplete response may mean evidence was revoked.
+      _verifiedHistoricalSalesCache.remove(key);
+    }
+    return cycle;
+  }
+
   Widget _buildProductMonitoringChart() {
     final run = _productMonitoringCycle;
     if (run == null) {
       if (_productMonitoringLoading) {
-        return const SizedBox(height: 260,
-          child: Center(child: CircularProgressIndicator()));
+        return const SizedBox(
+          height: 260,
+          child: Center(child: CircularProgressIndicator()),
+        );
       }
       return _MessageCard(
         icon: LucideIcons.chartNoAxesCombined,
         title: 'Monitoring forecast unavailable',
-        message: _productMonitoringError ??
-          'No eligible saved 28-day monitoring forecast exists for this product and model.',
+        message:
+            _productMonitoringError ??
+            'No eligible saved 28-day monitoring forecast exists for this product and model.',
       );
     }
     final forecast = _monitoringDailyPoints(run, 'points');
     final actual = _monitoringDailyPoints(run, 'actual_sales');
     final status = run['cycle_status'] == 'completed'
-        ? 'Completed · Awaiting New Forecast' : 'In Progress';
+        ? 'Completed · Awaiting New Forecast'
+        : 'In Progress';
     final item = _selectedItem;
     return Container(
       padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(color: Colors.white,
+      decoration: BoxDecoration(
+        color: Colors.white,
         border: Border.all(color: _forecastLine),
-        borderRadius: BorderRadius.circular(12)),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text('Forecast monitoring · ${item?.name ?? 'Product'}',
-          style: const TextStyle(fontWeight: FontWeight.w600, color: _forecastInk)),
-        const SizedBox(height: 5),
-        Text('${_snapshotModelLabel(run['model_key']?.toString() ?? '')} v${run['model_version']} · '
-          '${run['forecast_start_date']}–${run['forecast_end_date']} · '
-          'Day ${run['day_of_cycle']} of 28 · ${run['days_remaining']} days remaining · $status',
-          style: const TextStyle(fontSize: 12, color: _forecastMuted)),
-        if ((run['data_quality_warnings'] as List?)?.isNotEmpty == true)
-          Text('Saved result warning: ${(run['data_quality_warnings'] as List).join(', ')}',
-            style: const TextStyle(fontSize: 12, color: Colors.orange)),
-        const SizedBox(height: 12),
-        _OverviewForecastChart(forecastPoints: forecast, actualPoints: actual,
-          unit: run['inventory_unit']?.toString(),
-          showMonitoringMetrics: true,
-          includesSimulation: item?.sku?.startsWith('SIM-') ?? false,
-          emptyMessage: 'The monitoring result has no usable daily points.',
-          onViewForecastAccuracy: _showForecastAccuracy,
-          today: DateTime.tryParse(run['as_of_business_date']?.toString() ?? '')),
-        if (run['actual_sales_error'] != null) Text(run['actual_sales_error'].toString(),
-          style: const TextStyle(fontSize: 12, color: Colors.red)),
-        const Text('Daily differences are informational, not completed 28-day accuracy.',
-          style: TextStyle(fontSize: 11, color: _forecastMuted)),
-      ]),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            '${DateTime.tryParse(run['forecast_end_date']?.toString() ?? '')?.isBefore(_manilaToday()) == true ? 'Historical forecast monitoring' : 'Forecast monitoring'} · ${item?.name ?? 'Product'}',
+            style: const TextStyle(
+              fontWeight: FontWeight.w600,
+              color: _forecastInk,
+            ),
+          ),
+          const SizedBox(height: 5),
+          Text(
+            '${_snapshotModelLabel(run['model_key']?.toString() ?? '')} v${run['model_version']} · '
+            '${run['forecast_start_date']}–${run['forecast_end_date']} · '
+            'Day ${run['day_of_cycle']} of 28 · ${run['days_remaining']} days remaining · $status',
+            style: const TextStyle(fontSize: 12, color: _forecastMuted),
+          ),
+          if ((run['data_quality_warnings'] as List?)?.isNotEmpty == true)
+            Text(
+              'Saved result limitations: ${(run['data_quality_warnings'] as List).map((warning) => _forecastWarningMessage(warning.toString())).join(' ')}',
+              style: const TextStyle(fontSize: 12, color: Colors.orange),
+            ),
+          const SizedBox(height: 12),
+          _OverviewForecastChart(
+            forecastPoints: forecast,
+            actualPoints: actual,
+            unit: run['inventory_unit']?.toString(),
+            showMonitoringMetrics: true,
+            monitoringMetrics: _calculateMonitoringMetrics([
+              run,
+            ], DateTime.tryParse(run['as_of_business_date']?.toString() ?? '')),
+            includesSimulation:
+                run['actual_sales_classification'] == 'simulation' ||
+                (item?.sku?.startsWith('SIM-') ?? false),
+            emptyMessage: 'The monitoring result has no usable daily points.',
+            onViewForecastAccuracy: _showForecastAccuracy,
+            today: DateTime.tryParse(
+              run['as_of_business_date']?.toString() ?? '',
+            ),
+          ),
+          if (run['actual_sales_error'] != null)
+            Text(
+              run['actual_sales_error'].toString(),
+              style: const TextStyle(fontSize: 12, color: Colors.red),
+            ),
+          if (run['actual_sales_cache_note'] != null)
+            Text(
+              run['actual_sales_cache_note'].toString(),
+              style: const TextStyle(fontSize: 11, color: _forecastMuted),
+            ),
+        ],
+      ),
     );
   }
-  Widget _buildProductForecastView() => Column(
+
+  Widget _buildProductForecastView({bool advancedOnly = false}) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
+      if (!advancedOnly)
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: () => _selectForecastView(_ForecastingView.overview),
+            icon: const Icon(LucideIcons.arrowLeft, size: 16),
+            label: const Text('Back to product decisions'),
+          ),
+        ),
       _buildProductControls(),
-      if (_useSavedForecasts) ...[
-        const SizedBox(height: 12),
-        Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            _buildCompactModelSelector(),
-            Text(_snapshotProduct == null ? 'Select a product' : _snapshotStatusLabel(_snapshotProduct!.status)),
-            OutlinedButton.icon(
-              onPressed: _loading || _preparingForecast || _selectedProductId == null ? null : _prepareForecast,
-              icon: const Icon(LucideIcons.refreshCw, size: 16),
-              label: Text(_preparingForecast ? 'Preparing request?' : 'Prepare forecast'),
-            ),
-          ]),
+      if (!advancedOnly) ...[
+        const SizedBox(height: 18),
+        _buildProductDecisionSummary(),
+        const SizedBox(height: 16),
+        OutlinedButton.icon(
+          onPressed: () {
+            _openForecastPanel(_ForecastDrawerMode.advanced);
+          },
+          icon: const Icon(LucideIcons.settings2, size: 16),
+          label: const Text('Advanced product analysis'),
+        ),
       ],
-      const SizedBox(height: 24),
+      if (advancedOnly) ...[
+        if (_useSavedForecasts) ...[
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 12,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              _buildCompactModelSelector(),
+              Text(
+                _snapshotProduct == null
+                    ? 'Select a product'
+                    : _snapshotStatusLabel(_snapshotProduct!.status),
+              ),
+              OutlinedButton.icon(
+                onPressed:
+                    _loading || _preparingForecast || _selectedProductId == null
+                    ? null
+                    : _prepareForecast,
+                icon: const Icon(LucideIcons.refreshCw, size: 16),
+                label: Text(
+                  _preparingForecast
+                      ? 'Preparing request?'
+                      : 'Prepare forecast',
+                ),
+              ),
+            ],
+          ),
+        ],
+        const SizedBox(height: 24),
         ForecastAnalysisPanel(
           analysis: _analysis,
-          monitoringChart: _selectedProductId == null ? null : _buildProductMonitoringChart(),
-          emptyTitle: _selectedProductId == null ? 'Select a product' : _snapshotStatusLabel(_snapshotProduct?.status ?? 'missing'),
+          monitoringChart:
+              _selectedProductId == null || _productMonitoringCycle == null
+              ? null
+              : _buildProductMonitoringChart(),
+          emptyTitle: _selectedProductId == null
+              ? 'Select a product'
+              : _snapshotStatusLabel(_snapshotProduct?.status ?? 'missing'),
           emptyMessage: _selectedProductId == null
               ? 'Choose a product and model to view its saved forecast.'
               : 'No usable saved forecast is available for the selected model. Generate a forecast or refresh its status. Queued work requires a configured background worker; it is not proof that a worker is online.',
@@ -2516,64 +4311,134 @@ class _ForecastingPageState extends State<ForecastingPage> {
           error: _error,
           stale: _stale,
           onRetry: _loading ? null : () => _loadAnalysis(forceRefresh: true),
-          onManualEstimate:
-              _analysis?.forecast.isColdStart == true && !_loading
+          onManualEstimate: _analysis?.forecast.isColdStart == true && !_loading
               ? _enterManualEstimate
               : null,
           onViewForecastAccuracy: _showForecastAccuracy,
-          restockDecisionSupport: _analysis != null &&
-              _selectedProductId != null && widget.controller.activeLocationId != null
-            ? _RestockDecisionSupport(
-                key: ValueKey('restock-decision-${_selectedProductId!}'),
-                api: _api(),
-                sessionToken: widget.controller.currentSessionToken,
-                locationId: widget.controller.activeLocationId!,
-                productId: _selectedProductId!,
-                productName: _analysis!.product.name,
-                inventoryUnit: _analysis!.product.unit,
-                selectedModel: _selectedModel,
-                initialSnapshot: _snapshotProduct,
-                autoOpen: _decisionSupportAutoOpenProductId == _selectedProductId,
-                onOpened: () => _decisionSupportAutoOpenProductId = null,
-              )
-            : null,
+          restockDecisionSupport:
+              _analysis != null &&
+                  _selectedProductId != null &&
+                  widget.controller.activeLocationId != null
+              ? _RestockDecisionSupport(
+                  key: ValueKey('restock-decision-${_selectedProductId!}'),
+                  api: _api(),
+                  sessionToken: widget.controller.currentSessionToken,
+                  locationId: widget.controller.activeLocationId!,
+                  productId: _selectedProductId!,
+                  productName: _analysis!.product.name,
+                  inventoryUnit: _analysis!.product.unit,
+                  selectedModel: _selectedModel,
+                  initialSnapshot: _snapshotProduct,
+                  autoOpen:
+                      _decisionSupportAutoOpenProductId == _selectedProductId,
+                  onOpened: () => _decisionSupportAutoOpenProductId = null,
+                )
+              : null,
         ),
-      if (!_loading && _analysis == null && _selectedProductId != null &&
-          widget.controller.activeLocationId != null &&
-          _items.any((item) => item.id == _selectedProductId)) ...[
-        const SizedBox(height: 12),
-        _RestockDecisionSupport(
-          key: ValueKey('restock-decision-${_selectedProductId!}'),
-          api: _api(),
-          sessionToken: widget.controller.currentSessionToken,
-          locationId: widget.controller.activeLocationId!,
-          productId: _selectedProductId!,
-          productName: _items.firstWhere(
-            (item) => item.id == _selectedProductId).name,
-          inventoryUnit: _items.firstWhere(
-            (item) => item.id == _selectedProductId).unit,
-          selectedModel: _selectedModel,
-          initialSnapshot: _snapshotProduct,
-          autoOpen: _decisionSupportAutoOpenProductId == _selectedProductId,
-          onOpened: () => _decisionSupportAutoOpenProductId = null,
-        ),
+        if (!_loading &&
+            _analysis == null &&
+            _selectedProductId != null &&
+            widget.controller.activeLocationId != null &&
+            _items.any((item) => item.id == _selectedProductId)) ...[
+          const SizedBox(height: 12),
+          _RestockDecisionSupport(
+            key: ValueKey('restock-decision-${_selectedProductId!}'),
+            api: _api(),
+            sessionToken: widget.controller.currentSessionToken,
+            locationId: widget.controller.activeLocationId!,
+            productId: _selectedProductId!,
+            productName: _items
+                .firstWhere((item) => item.id == _selectedProductId)
+                .name,
+            inventoryUnit: _items
+                .firstWhere((item) => item.id == _selectedProductId)
+                .unit,
+            selectedModel: _selectedModel,
+            initialSnapshot: _snapshotProduct,
+            autoOpen: _decisionSupportAutoOpenProductId == _selectedProductId,
+            onOpened: () => _decisionSupportAutoOpenProductId = null,
+          ),
+        ],
       ],
     ],
   );
 
-  Widget _buildTrackingView() => Column(
+  Widget _buildProductDecisionSummary() {
+    final insight = _analysis?.preliminaryRestockingInsight;
+    final usable =
+        _snapshotProduct?.status == 'completed' &&
+        insight?.reliability == PreliminaryReliability.normal &&
+        insight?.forecastModel == 'lightgbm';
+    final quantity = usable ? insight?.suggestedRestockQuantity : null;
+    final demand = usable ? insight?.predictedDemand : null;
+    final stock = usable ? insight?.availableInventory : null;
+    final unit = insight?.inventoryUnit ?? _selectedItem?.unit ?? '';
+    return Container(
+      padding: const EdgeInsets.all(22),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        border: Border.all(color: _forecastLine),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'What should I do?',
+            style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w600,
+              color: _forecastInk,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            _selectedProductId == null
+                ? 'Select a product to see its restock guidance.'
+                : quantity == null
+                ? 'Review this product before ordering. A current, reliable quantity is unavailable.'
+                : quantity > 0
+                ? 'Consider restocking ${_quantity(quantity)} $unit.'
+                : 'Current stock covers the preliminary forecast need.',
+            style: const TextStyle(fontSize: 15, color: _forecastBody),
+          ),
+          if (usable) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Expected demand: ${_quantity(demand)} $unit · Available stock: ${_quantity(stock)} $unit',
+              style: const TextStyle(fontSize: 12, color: _forecastMuted),
+            ),
+          ],
+          const SizedBox(height: 8),
+          Text(
+            'Preliminary guidance for ${_forecastMonthYear(_snapshotOverview)}. Confirm current stock and supplier terms before purchasing.',
+            style: const TextStyle(fontSize: 12, color: _forecastMuted),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTrackingView({bool inAdvanced = false}) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      _TrackingSectionSelector(
-        value: _selectedTrackingSection,
-        onChanged: (value) {
-          if (value == _selectedTrackingSection) return;
-          setState(() => _selectedTrackingSection = value);
-          _loadActiveViewData();
-        },
-      ),
-      const SizedBox(height: 16),
-      if (_selectedTrackingSection == _TrackingSection.records)
+      if (!inAdvanced) ...[
+        const Text(
+          'Decisions & receipts',
+          style: TextStyle(
+            fontSize: 20,
+            fontWeight: FontWeight.w700,
+            color: _forecastInk,
+          ),
+        ),
+        const SizedBox(height: 5),
+        const Text(
+          'Review saved restock decisions and stock receipts for a product.',
+          style: TextStyle(fontSize: 13, color: _forecastMuted),
+        ),
+        const SizedBox(height: 16),
+      ],
+      if (!inAdvanced)
         Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -2604,19 +4469,22 @@ class _ForecastingPageState extends State<ForecastingPage> {
             // with unmistakably illustrative UI when explicitly enabled.
             if (_forecastAccuracyDemoEnabled)
               _ForecastAccuracyDemo(
-                productName: _items
+                productName:
+                    _items
                         .where((item) => item.id == _selectedProductId)
                         .map((item) => item.name)
                         .firstOrNull ??
                     'Selected product',
-                unit: _items
+                unit:
+                    _items
                         .where((item) => item.id == _selectedProductId)
                         .map((item) => item.unit)
                         .firstOrNull ??
                     'pcs',
               )
             // FORECAST_ACCURACY_DEMO_END: normal live behavior below.
-            else if (_selectedProductId == null)
+            else if (_accuracyProductId == null &&
+                !const bool.fromEnvironment('FORECAST_VERIFIED_ACCURACY'))
               const _MessageCard(
                 icon: LucideIcons.history,
                 title: 'Select a product to review forecast accuracy',
@@ -2631,6 +4499,10 @@ class _ForecastingPageState extends State<ForecastingPage> {
                 onRetry: _forecastPerformanceLoading
                     ? null
                     : () => _loadForecastPerformance(forceRefresh: true),
+                onPageChanged: (page) {
+                  setState(() => _accuracyPage = page);
+                  unawaited(_loadForecastPerformance());
+                },
               ),
           ],
         ),
@@ -2669,7 +4541,7 @@ class _ForecastingPageState extends State<ForecastingPage> {
       (item) => item.id == _selectedProductId,
     );
     final saleable = _analysis?.product.productId == product?.id
-        ? _analysis?.preliminaryRestockingInsight.availableInventory
+        ? _analysis?.selectedModelPreliminaryInsight?.availableInventory
         : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2776,18 +4648,47 @@ class _ForecastingPageState extends State<ForecastingPage> {
     );
   }
 
-  Widget _buildTrackingProductScope() => _TrackingProductScopeMenu(
-    items: _items,
-    selectedProductId: _selectedProductId,
-    enabled:
-        _items.isNotEmpty &&
-        !_recommendationTrackingLoading &&
-        !_forecastPerformanceLoading,
-    onSelected: (productId) {
-      if (productId == _selectedProductId) return;
+  Widget _buildTrackingProductScope({bool accuracy = false}) =>
+      _TrackingProductScopeMenu(
+        items: _items,
+        selectedProductId: accuracy ? _accuracyProductId : _selectedProductId,
+        onAllSelected:
+            accuracy && const bool.fromEnvironment('FORECAST_VERIFIED_ACCURACY')
+            ? () => _selectAccuracyProduct(null)
+            : null,
+        enabled:
+            _items.isNotEmpty &&
+            !_recommendationTrackingLoading &&
+            !_forecastPerformanceLoading,
+        onSelected: (productId) {
+          if (accuracy) {
+            _selectAccuracyProduct(productId);
+            return;
+          }
+          if (productId == _selectedProductId) return;
+          _selectProduct(productId, loadForecast: false);
+        },
+      );
+
+  void _selectAccuracyProduct(String? productId) {
+    if (_accuracyProductId == productId) return;
+    _performanceGeneration++;
+    _performanceLoadedKey = null;
+    setState(() {
+      _accuracyProductId = productId;
+      _accuracyPage = 1;
+      _forecastPerformance = null;
+      _forecastPerformanceError = null;
+      _forecastPerformanceLoading = false;
+    });
+    if (productId != null) {
+      final alreadySelected = productId == _selectedProductId;
       _selectProduct(productId, loadForecast: false);
-    },
-  );
+      if (alreadySelected) _loadActiveViewData();
+    } else {
+      _loadActiveViewData();
+    }
+  }
 
   Widget _buildTrackingAccuracyControls() => Container(
     padding: const EdgeInsets.all(12),
@@ -2798,13 +4699,66 @@ class _ForecastingPageState extends State<ForecastingPage> {
     ),
     child: LayoutBuilder(
       builder: (context, constraints) {
-        final selector = _buildTrackingProductScope();
+        final selector = _buildTrackingProductScope(accuracy: true);
+        final modelSelector = Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'Model',
+              style: TextStyle(fontSize: 12, color: _trackingMuted),
+            ),
+            const SizedBox(width: 10),
+            SizedBox(
+              width: 195,
+              child: AppStyledDropdown<String>(
+                value: _accuracyModel,
+                isDense: true,
+                onChanged: _forecastPerformanceLoading
+                    ? null
+                    : (value) {
+                        if (value == null || value == _accuracyModel) return;
+                        _performanceGeneration++;
+                        _performanceLoadedKey = null;
+                        setState(() {
+                          _accuracyModel = value;
+                          _accuracyPage = 1;
+                          _forecastPerformance = null;
+                          _forecastPerformanceError = null;
+                          _forecastPerformanceLoading = false;
+                        });
+                        unawaited(_loadForecastPerformance());
+                      },
+                items: const [
+                  DropdownMenuItem(value: 'lightgbm', child: Text('LightGBM')),
+                  DropdownMenuItem(value: 'mean28', child: Text('Mean28')),
+                  DropdownMenuItem(
+                    value: 'blend',
+                    child: Text('Calibrated Blend'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'seasonal_experimental',
+                    child: Text('Seasonal Experimental'),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        );
         if (constraints.maxWidth < 620) {
-          return SizedBox(height: 36, child: selector);
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(height: 36, child: selector),
+              const SizedBox(height: 10),
+              modelSelector,
+            ],
+          );
         }
         return Row(
           children: [
             SizedBox(width: 280, height: 36, child: selector),
+            const SizedBox(width: 20),
+            modelSelector,
           ],
         );
       },
@@ -2812,6 +4766,35 @@ class _ForecastingPageState extends State<ForecastingPage> {
   );
 
   void _changeModel(String value) {
+    final locationId = widget.controller.activeLocationId;
+    final pageKey = !_overviewModelCacheEnabled || locationId == null
+        ? null
+        : _overviewSnapshotKey(locationId, value);
+    final cachedPage = pageKey == null
+        ? null
+        : _overviewModelCache['$pageKey|$_analysisDataGeneration'];
+    final restoredPage =
+        cachedPage != null &&
+            DateTime.now().difference(cachedPage.loadedAt) <
+                const Duration(minutes: 2)
+        ? cachedPage
+        : null;
+    final cycleKey = restoredPage == null || locationId == null
+        ? null
+        : _overviewCycleKey(
+            locationId,
+            value,
+            restoredPage.page.items.map((item) => item.productId).toList(),
+          );
+    final cachedCycles = cycleKey == null
+        ? null
+        : _overviewMonitoringModelCache[cycleKey];
+    final restoredCycles =
+        cachedCycles != null &&
+            DateTime.now().difference(cachedCycles.loadedAt) <
+                const Duration(minutes: 5)
+        ? cachedCycles
+        : null;
     _productMonitoringGeneration++;
     _overviewMonitoringGeneration++;
     _productMonitoringLoading = false;
@@ -2832,13 +4815,26 @@ class _ForecastingPageState extends State<ForecastingPage> {
       _overviewAnalyses = const {};
       _analysis = null;
       _snapshotProduct = null;
-      _snapshotOverview = null;
+      _snapshotOverview = restoredPage?.page;
+      _snapshotOverviewLoadedAt = restoredPage?.loadedAt;
       _productMonitoringCycle = null;
-      _overviewMonitoringCycles = const {};
+      _overviewMonitoringCycles = restoredCycles?.cycles ?? const {};
       _productMonitoringKey = null;
-      _overviewMonitoringKey = null;
+      _overviewMonitoringKey = restoredCycles == null ? null : cycleKey;
       _snapshotProductRequestKey = null;
-      _snapshotOverviewRequestKey = null;
+      _snapshotOverviewRequestKey = restoredPage == null ? null : pageKey;
+      _snapshotError = null;
+      _overviewReadyCount =
+          restoredPage?.page.items
+              .where((item) => item.snapshot != null)
+              .length ??
+          0;
+      _overviewUnavailableCount =
+          restoredPage?.page.items
+              .where((item) => item.snapshot == null)
+              .length ??
+          0;
+      _overviewTotalCount = restoredPage?.page.totalCount ?? _items.length;
       _overviewError = null;
       _error = null;
     });
@@ -2854,9 +4850,7 @@ class _ForecastingPageState extends State<ForecastingPage> {
     _pendingForecastJobId = null;
     if (productId == _selectedProductId) {
       if (loadForecast &&
-          (_useSavedForecasts
-              ? _snapshotProduct == null
-              : _analysis == null)) {
+          (_useSavedForecasts ? _snapshotProduct == null : _analysis == null)) {
         unawaited(_loadAnalysis());
       }
       if (loadForecast) unawaited(_loadProductMonitoring());
@@ -2912,11 +4906,7 @@ class _ForecastingPageState extends State<ForecastingPage> {
     _forecastStatusTimer?.cancel();
     _forecastStatusPolls = 0;
     _pendingForecastJobId = null;
-    setState(() {
-      _selectedView = _ForecastingView.tracking;
-      _selectedTrackingSection = _TrackingSection.accuracy;
-    });
-    _loadActiveViewData();
+    _openAdvancedSection(_ForecastAdvancedSection.accuracy);
   }
 
   void _openProductForecast(String productId) {
@@ -2928,6 +4918,7 @@ class _ForecastingPageState extends State<ForecastingPage> {
 
   void _openRestockProductForecast(String productId) {
     if (!_items.any((item) => item.id == productId)) return;
+    if (_selectedModel != 'lightgbm') _changeModel('lightgbm');
     _selectProduct(productId, loadForecast: false);
     _decisionSupportAutoOpenProductId = productId;
     setState(() => _selectedView = _ForecastingView.product);
@@ -3114,23 +5105,12 @@ class _ProductPickerMenuState extends State<_ProductPickerMenu> {
                                 ),
                                 decoration: BoxDecoration(
                                   color: active
-                                      ? _forecastBackground
+                                      ? _forecastAccentSoft
                                       : Colors.transparent,
                                   borderRadius: BorderRadius.circular(8),
                                 ),
                                 child: Row(
                                   children: [
-                                    SizedBox(
-                                      width: 18,
-                                      child: active
-                                          ? const Icon(
-                                              LucideIcons.check,
-                                              color: _forecastAccent,
-                                              size: 16,
-                                            )
-                                          : null,
-                                    ),
-                                    const SizedBox(width: 8),
                                     Expanded(
                                       child: Column(
                                         crossAxisAlignment:
@@ -3140,9 +5120,14 @@ class _ProductPickerMenuState extends State<_ProductPickerMenu> {
                                             item.name,
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
+                                            style: TextStyle(
                                               fontSize: 14,
-                                              color: _forecastInk,
+                                              fontWeight: active
+                                                  ? FontWeight.w600
+                                                  : FontWeight.w400,
+                                              color: active
+                                                  ? _forecastAccentDark
+                                                  : _forecastInk,
                                             ),
                                           ),
                                           const SizedBox(height: 1),
@@ -3166,6 +5151,14 @@ class _ProductPickerMenuState extends State<_ProductPickerMenu> {
                                         color: _forecastFaint,
                                       ),
                                     ),
+                                    if (active) ...[
+                                      const SizedBox(width: 8),
+                                      const Icon(
+                                        LucideIcons.check,
+                                        color: _forecastAccentDark,
+                                        size: 16,
+                                      ),
+                                    ],
                                   ],
                                 ),
                               ),
@@ -3347,10 +5340,44 @@ class _ForecastViewNavigation extends StatelessWidget {
   const _ForecastViewNavigation({
     required this.selected,
     required this.onSelected,
+    this.showAllProducts = false,
+    this.onAllProducts,
+    this.legacyAllViews = false,
   });
 
   final _ForecastingView selected;
   final ValueChanged<_ForecastingView> onSelected;
+  final bool showAllProducts;
+  final VoidCallback? onAllProducts;
+  final bool legacyAllViews;
+
+  Widget _tab(String label, bool active, VoidCallback onTap, Key key) =>
+      Padding(
+        padding: const EdgeInsets.only(right: 26),
+        child: InkWell(
+          key: key,
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.only(bottom: 13),
+            decoration: BoxDecoration(
+              border: Border(
+                bottom: BorderSide(
+                  color: active ? _forecastAccent : Colors.transparent,
+                  width: 2,
+                ),
+              ),
+            ),
+            child: Text(
+              label,
+              style: TextStyle(
+                color: active ? _forecastAccentDark : _forecastMuted,
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ),
+      );
 
   @override
   Widget build(BuildContext context) => Container(
@@ -3361,38 +5388,36 @@ class _ForecastViewNavigation extends StatelessWidget {
     child: SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: Row(
-        children: _ForecastingView.values
-            .map(
-              (view) => Padding(
-                padding: const EdgeInsets.only(right: 24),
-                child: InkWell(
-                  key: Key('forecast-view-${view.name}'),
-                  onTap: () => onSelected(view),
-                  child: Container(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    decoration: BoxDecoration(
-                      border: Border(
-                        bottom: BorderSide(
-                          color: view == selected
-                              ? _forecastAccent
-                              : Colors.transparent,
-                          width: 2,
-                        ),
-                      ),
-                    ),
-                    child: Text(
-                      view.label,
-                      style: TextStyle(
-                        color: view == selected ? _forecastInk : _forecastMuted,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
+        children: legacyAllViews
+            ? [
+                for (final view in _ForecastingView.values)
+                  _tab(
+                    view.label,
+                    selected == view,
+                    () => onSelected(view),
+                    Key('forecast-view-${view.name}'),
                   ),
+              ]
+            : [
+                _tab(
+                  'What to restock',
+                  selected == _ForecastingView.overview && !showAllProducts,
+                  () => onSelected(_ForecastingView.overview),
+                  const Key('forecast-view-overview'),
                 ),
-              ),
-            )
-            .toList(growable: false),
+                _tab(
+                  'All products',
+                  selected == _ForecastingView.overview && showAllProducts,
+                  onAllProducts ?? () => onSelected(_ForecastingView.overview),
+                  const Key('forecast-view-all-products'),
+                ),
+                _tab(
+                  'Decisions & receipts',
+                  selected == _ForecastingView.tracking,
+                  () => onSelected(_ForecastingView.tracking),
+                  const Key('forecast-view-tracking'),
+                ),
+              ],
       ),
     ),
   );
@@ -3428,7 +5453,7 @@ class _TrackingSectionSelector extends StatelessWidget {
             onPressed: () => onChanged(_TrackingSection.records),
           ),
           _TrackingSectionButton(
-            label: 'Forecast Accuracy',
+            label: 'Advanced accuracy',
             selected: value == _TrackingSection.accuracy,
             onPressed: () => onChanged(_TrackingSection.accuracy),
           ),
@@ -3512,12 +5537,14 @@ class _TrackingProductScopeMenu extends StatefulWidget {
     required this.selectedProductId,
     required this.enabled,
     required this.onSelected,
+    this.onAllSelected,
   });
 
   final List<InventoryItem> items;
   final String? selectedProductId;
   final bool enabled;
   final ValueChanged<String> onSelected;
+  final VoidCallback? onAllSelected;
 
   @override
   State<_TrackingProductScopeMenu> createState() =>
@@ -3619,6 +5646,28 @@ class _TrackingProductScopeMenuState extends State<_TrackingProductScopeMenu> {
                     ),
                   ),
                 ),
+                if (widget.onAllSelected != null)
+                  ListTile(
+                    dense: true,
+                    selected: widget.selectedProductId == null,
+                    selectedColor: _forecastAccentDark,
+                    selectedTileColor: _forecastAccentSoft,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    title: const Text('All Products'),
+                    trailing: widget.selectedProductId == null
+                        ? const Icon(
+                            LucideIcons.check,
+                            size: 16,
+                            color: _forecastAccentDark,
+                          )
+                        : null,
+                    onTap: () {
+                      _menuController.close();
+                      widget.onAllSelected!();
+                    },
+                  ),
                 Expanded(
                   child: matches.isEmpty
                       ? const Center(
@@ -3642,24 +5691,19 @@ class _TrackingProductScopeMenuState extends State<_TrackingProductScopeMenu> {
                                 _menuController.close();
                                 widget.onSelected(item.id);
                               },
-                              child: Padding(
+                              child: Container(
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 12,
                                   vertical: 9,
                                 ),
+                                decoration: BoxDecoration(
+                                  color: selectedItem
+                                      ? _forecastAccentSoft
+                                      : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
                                 child: Row(
                                   children: [
-                                    SizedBox(
-                                      width: 20,
-                                      child: selectedItem
-                                          ? const Icon(
-                                              LucideIcons.check,
-                                              size: 16,
-                                              color: _trackingAccent,
-                                            )
-                                          : null,
-                                    ),
-                                    const SizedBox(width: 8),
                                     Expanded(
                                       child: Column(
                                         crossAxisAlignment:
@@ -3669,10 +5713,14 @@ class _TrackingProductScopeMenuState extends State<_TrackingProductScopeMenu> {
                                             item.name,
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
+                                            style: TextStyle(
                                               fontSize: 13,
-                                              fontWeight: FontWeight.w500,
-                                              color: _trackingInk,
+                                              fontWeight: selectedItem
+                                                  ? FontWeight.w600
+                                                  : FontWeight.w500,
+                                              color: selectedItem
+                                                  ? _forecastAccentDark
+                                                  : _trackingInk,
                                             ),
                                           ),
                                           Text(
@@ -3687,6 +5735,14 @@ class _TrackingProductScopeMenuState extends State<_TrackingProductScopeMenu> {
                                         ],
                                       ),
                                     ),
+                                    if (selectedItem) ...[
+                                      const SizedBox(width: 8),
+                                      const Icon(
+                                        LucideIcons.check,
+                                        size: 16,
+                                        color: _forecastAccentDark,
+                                      ),
+                                    ],
                                   ],
                                 ),
                               ),
@@ -3753,7 +5809,10 @@ class _TrackingProductScopeMenuState extends State<_TrackingProductScopeMenu> {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        selected?.name ?? 'Select a product',
+                        selected?.name ??
+                            (widget.onAllSelected != null
+                                ? 'All Products'
+                                : 'Select a product'),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -3934,7 +5993,7 @@ class _SnapshotOverviewView extends StatelessWidget {
           ),
           onFieldSubmitted: onSearch,
         );
-        final unitField = DropdownButtonFormField<String>(
+        final unitField = AppStyledDropdown<String>(
           value: selectedUnit != null && units.contains(selectedUnit)
               ? selectedUnit
               : '',
@@ -4190,53 +6249,86 @@ List<_OverviewScope> _savedScopes(
     catalog[item.id] = (name: item.name, category: item.category, unit: unit);
   }
   for (final item in page.items) {
-    catalog.putIfAbsent(item.productId, () => (
-      name: item.productName,
-      category: item.product['category']?.toString() ?? 'Uncategorized',
-      unit: item.unit.trim().toLowerCase(),
-    ));
+    catalog.putIfAbsent(
+      item.productId,
+      () => (
+        name: item.productName,
+        category: item.product['category']?.toString() ?? 'Uncategorized',
+        unit: item.unit.trim().toLowerCase(),
+      ),
+    );
   }
   final units = <String, List<String>>{};
-  final categories = <String, ({String label, String unit, List<String> ids})>{};
+  final categories =
+      <String, ({String label, String unit, List<String> ids})>{};
   for (final entry in catalog.entries) {
     final product = entry.value;
     units.putIfAbsent(product.unit, () => <String>[]).add(entry.key);
     final category = product.category.trim().isEmpty
-        ? 'Uncategorized' : product.category.trim();
-    categories.putIfAbsent('$category|${product.unit}', () => (
-      label: category, unit: product.unit, ids: <String>[],
-    )).ids.add(entry.key);
+        ? 'Uncategorized'
+        : product.category.trim();
+    categories
+        .putIfAbsent(
+          '$category|${product.unit}',
+          () => (label: category, unit: product.unit, ids: <String>[]),
+        )
+        .ids
+        .add(entry.key);
   }
   final pageIds = page.items.map((item) => item.productId).toSet();
   final scopes = <_OverviewScope>[
     for (final entry in units.entries)
-      _OverviewScope(key: 'unit:${entry.key}', kind: _OverviewScopeKind.unit,
-        label: 'All ${entry.key}', meta: '${entry.value.length} products',
+      _OverviewScope(
+        key: 'unit:${entry.key}',
+        kind: _OverviewScopeKind.unit,
+        label: 'All ${entry.key}',
+        meta: '${entry.value.length} products',
         unit: entry.key,
-        productIds: entry.value.where(pageIds.contains).toList(growable: false)),
+        productIds: entry.value.where(pageIds.contains).toList(growable: false),
+      ),
     for (final entry in categories.entries)
-      _OverviewScope(key: 'category:${entry.key}', kind: _OverviewScopeKind.category,
-        label: entry.value.label, meta: entry.value.unit,
-        unit: entry.value.unit, productIds: entry.value.ids),
+      _OverviewScope(
+        key: 'category:${entry.key}',
+        kind: _OverviewScopeKind.category,
+        label: entry.value.label,
+        meta: entry.value.unit,
+        unit: entry.value.unit,
+        productIds: entry.value.ids,
+      ),
     for (final entry in catalog.entries)
-      _OverviewScope(key: 'product:${entry.key}', kind: _OverviewScopeKind.product,
-        label: entry.value.name, meta: entry.value.unit,
-        unit: entry.value.unit, productIds: [entry.key]),
+      _OverviewScope(
+        key: 'product:${entry.key}',
+        kind: _OverviewScopeKind.product,
+        label: entry.value.name,
+        meta: entry.value.unit,
+        unit: entry.value.unit,
+        productIds: [entry.key],
+      ),
   ];
   scopes.sort((left, right) {
     final kind = left.kind.index.compareTo(right.kind.index);
-    return kind != 0 ? kind : left.label.toLowerCase().compareTo(right.label.toLowerCase());
+    return kind != 0
+        ? kind
+        : left.label.toLowerCase().compareTo(right.label.toLowerCase());
   });
   return scopes;
 }
 
 class StoreRestockPage {
-  const StoreRestockPage({required this.view, required this.page, required this.pageCount,
-    required this.totalProducts, required this.totalCount,
-    required this.currentCount, required this.activeCount,
-    required this.missingCount, required this.staleCount,
-    required this.unavailableCount, required this.items,
-    required this.unavailableItems});
+  const StoreRestockPage({
+    required this.view,
+    required this.page,
+    required this.pageCount,
+    required this.totalProducts,
+    required this.totalCount,
+    required this.currentCount,
+    required this.activeCount,
+    required this.missingCount,
+    required this.staleCount,
+    required this.unavailableCount,
+    required this.items,
+    required this.unavailableItems,
+  });
 
   final String view;
   final int page;
@@ -4252,16 +6344,21 @@ class StoreRestockPage {
   final List<UnavailableRestockItem> unavailableItems;
 
   factory StoreRestockPage.fromJson(Map<String, dynamic> json) {
-    if (json['source_model'] != 'lightgbm' || json['scope'] != 'authorized_store' ||
+    if (json['source_model'] != 'lightgbm' ||
+        json['scope'] != 'authorized_store' ||
         !const {'actionable', 'unavailable'}.contains(json['view']) ||
         json['items'] is! List) {
-      throw const FormatException('Invalid authoritative restock priority response.');
+      throw const FormatException(
+        'Invalid authoritative restock priority response.',
+      );
     }
     int count(String key) {
       final value = json[key];
-      if (value is! int || value < 0) throw const FormatException('Invalid priority count.');
+      if (value is! int || value < 0)
+        throw const FormatException('Invalid priority count.');
       return value;
     }
+
     final items = <ReplenishmentPriority>[];
     for (final value in json['items'] as List) {
       if (value is! Map) throw const FormatException('Invalid priority row.');
@@ -4271,15 +6368,19 @@ class StoreRestockPage {
         throw const FormatException('Invalid actionable priority status.');
       }
       final quantity = row['suggested_quantity'];
-      items.add(ReplenishmentPriority(
-        productId: row['product_id']?.toString() ?? '',
-        productName: row['product_name']?.toString() ?? '',
-        sku: row['sku']?.toString() ?? '',
-        category: row['category']?.toString() ?? 'Uncategorized',
-        status: status!,
-        inventoryUnit: row['inventory_unit']?.toString() ?? '',
-        suggestedQuantity: quantity == null ? null : double.tryParse('$quantity'),
-      ));
+      items.add(
+        ReplenishmentPriority(
+          productId: row['product_id']?.toString() ?? '',
+          productName: row['product_name']?.toString() ?? '',
+          sku: row['sku']?.toString() ?? '',
+          category: row['category']?.toString() ?? 'Uncategorized',
+          status: status!,
+          inventoryUnit: row['inventory_unit']?.toString() ?? '',
+          suggestedQuantity: quantity == null
+              ? null
+              : double.tryParse('$quantity'),
+        ),
+      );
     }
     final unavailableRows = json['unavailable_items'];
     if (unavailableRows is! List) {
@@ -4287,37 +6388,58 @@ class StoreRestockPage {
     }
     final unavailableItems = <UnavailableRestockItem>[];
     for (final value in unavailableRows) {
-      if (value is! Map) throw const FormatException('Invalid unavailable priority row.');
+      if (value is! Map)
+        throw const FormatException('Invalid unavailable priority row.');
       final row = Map<String, dynamic>.from(value);
       final productId = row['product_id']?.toString() ?? '';
       final productName = row['product_name']?.toString() ?? '';
       final reason = row['reason']?.toString() ?? '';
       final reasonCode = row['reason_code']?.toString() ?? '';
-      if (productId.isEmpty || productName.isEmpty || reason.isEmpty || reasonCode.isEmpty) {
+      if (productId.isEmpty ||
+          productName.isEmpty ||
+          reason.isEmpty ||
+          reasonCode.isEmpty) {
         throw const FormatException('Incomplete unavailable priority detail.');
       }
-      unavailableItems.add(UnavailableRestockItem(productId: productId,
-        productName: productName, sku: row['sku']?.toString() ?? '',
-        reasonCode: reasonCode, reason: reason));
+      unavailableItems.add(
+        UnavailableRestockItem(
+          productId: productId,
+          productName: productName,
+          sku: row['sku']?.toString() ?? '',
+          reasonCode: reasonCode,
+          reason: reason,
+        ),
+      );
     }
     if ((json['view'] == 'actionable' && unavailableItems.isNotEmpty) ||
         (json['view'] == 'unavailable' && items.isNotEmpty)) {
       throw const FormatException('Restock priority views are mixed.');
     }
-    return StoreRestockPage(view: json['view'] as String,
-      page: count('page'), pageCount: count('page_count'),
-      totalProducts: count('total_products'), totalCount: count('total_count'),
-      currentCount: count('current_count'), activeCount: count('active_count'),
-      missingCount: count('missing_count'), staleCount: count('stale_count'),
-      unavailableCount: count('unavailable_count'), items: items,
-      unavailableItems: unavailableItems);
+    return StoreRestockPage(
+      view: json['view'] as String,
+      page: count('page'),
+      pageCount: count('page_count'),
+      totalProducts: count('total_products'),
+      totalCount: count('total_count'),
+      currentCount: count('current_count'),
+      activeCount: count('active_count'),
+      missingCount: count('missing_count'),
+      staleCount: count('stale_count'),
+      unavailableCount: count('unavailable_count'),
+      items: items,
+      unavailableItems: unavailableItems,
+    );
   }
 }
 
 class UnavailableRestockItem {
-  const UnavailableRestockItem({required this.productId,
-    required this.productName, required this.sku,
-    required this.reasonCode, required this.reason});
+  const UnavailableRestockItem({
+    required this.productId,
+    required this.productName,
+    required this.sku,
+    required this.reasonCode,
+    required this.reason,
+  });
 
   final String productId;
   final String productName;
@@ -4327,8 +6449,16 @@ class UnavailableRestockItem {
 }
 
 PortfolioForecastSnapshot _savedPortfolio(ForecastSnapshotPage page) {
-  final current = page.items.where((item) => item.snapshot != null && (item.status == 'completed' || item.status == 'stale')).toList();
-  final categories = current.map((item) => item.product['category']?.toString() ?? 'Uncategorized').toSet();
+  final current = page.items
+      .where(
+        (item) =>
+            item.snapshot != null &&
+            (item.status == 'completed' || item.status == 'stale'),
+      )
+      .toList();
+  final categories = current
+      .map((item) => item.product['category']?.toString() ?? 'Uncategorized')
+      .toSet();
   Map<String, UnitDemandForecast> byUnit(List<ForecastSnapshotItem> items) {
     final result = <String, UnitDemandForecast>{};
     for (final unit in items.map((item) => item.unit).toSet()) {
@@ -4336,30 +6466,73 @@ PortfolioForecastSnapshot _savedPortfolio(ForecastSnapshotPage page) {
       final usable = _overviewUsableSavedItems(matching);
       final daily = _snapshotDailyPageSeries(usable, 28);
       if (daily.isNotEmpty) {
-        result[unit] = UnitDemandForecast(unit: unit, daily: daily, productCount: usable.length);
+        result[unit] = UnitDemandForecast(
+          unit: unit,
+          daily: daily,
+          productCount: usable.length,
+        );
       }
     }
     return result;
   }
-  final dates = current.map((item) => DateTime.tryParse(item.snapshot?['created_at']?.toString() ?? '')).whereType<DateTime>().toList()..sort();
+
+  final dates =
+      current
+          .map(
+            (item) => DateTime.tryParse(
+              item.snapshot?['created_at']?.toString() ?? '',
+            ),
+          )
+          .whereType<DateTime>()
+          .toList()
+        ..sort();
   return PortfolioForecastSnapshot(
     byUnit: byUnit(current),
-    categories: [for (final category in categories)
-      CategoryDemandForecast(category: category,
-        byUnit: byUnit(current.where((item) => (item.product['category']?.toString() ?? 'Uncategorized') == category).toList()),
-        productCount: current.where((item) => (item.product['category']?.toString() ?? 'Uncategorized') == category).length,
-        coldStartProducts: 0)],
-    priorities: const <ReplenishmentPriority>[], totalProducts: page.totalCount,
-    forecastedProducts: current.length, coldStartProducts: 0,
-    models: const {}, provenance: const {}, reliabilityWarnings: const [],
+    categories: [
+      for (final category in categories)
+        CategoryDemandForecast(
+          category: category,
+          byUnit: byUnit(
+            current
+                .where(
+                  (item) =>
+                      (item.product['category']?.toString() ??
+                          'Uncategorized') ==
+                      category,
+                )
+                .toList(),
+          ),
+          productCount: current
+              .where(
+                (item) =>
+                    (item.product['category']?.toString() ?? 'Uncategorized') ==
+                    category,
+              )
+              .length,
+          coldStartProducts: 0,
+        ),
+    ],
+    priorities: const <ReplenishmentPriority>[],
+    totalProducts: page.totalCount,
+    forecastedProducts: current.length,
+    coldStartProducts: 0,
+    models: const {},
+    provenance: const {},
+    reliabilityWarnings: const [],
     generatedAt: dates.isEmpty ? DateTime.now() : dates.last,
   );
 }
 
-List<ForecastSnapshotItem> _overviewUsableSavedItems(List<ForecastSnapshotItem> items) {
-  final completed = items.where((item) => item.status == 'completed' && item.snapshot != null).toList(growable: false);
+List<ForecastSnapshotItem> _overviewUsableSavedItems(
+  List<ForecastSnapshotItem> items,
+) {
+  final completed = items
+      .where((item) => item.status == 'completed' && item.snapshot != null)
+      .toList(growable: false);
   if (completed.isNotEmpty) return completed;
-  return items.where((item) => item.status == 'stale' && item.snapshot != null).toList(growable: false);
+  return items
+      .where((item) => item.status == 'stale' && item.snapshot != null)
+      .toList(growable: false);
 }
 
 class _SnapshotOverviewDashboard extends StatelessWidget {
@@ -4412,14 +6585,21 @@ class _SnapshotOverviewDashboard extends StatelessWidget {
     final actualTotals = <DateTime, double>{};
     final actualCoverage = <DateTime, int>{};
     for (final item in compatible) {
-      for (final point in page.actualSalesByProduct[item.productId] ?? const <ForecastDailyPoint>[]) {
-        actualTotals.update(point.date, (value) => value + point.quantity,
-            ifAbsent: () => point.quantity);
+      for (final point
+          in page.actualSalesByProduct[item.productId] ??
+              const <ForecastDailyPoint>[]) {
+        actualTotals.update(
+          point.date,
+          (value) => value + point.quantity,
+          ifAbsent: () => point.quantity,
+        );
       }
     }
     final actualDates = actualTotals.keys.toList()..sort();
-    final actualDaily = [for (final date in actualDates)
-      ForecastDailyPoint(date: date, quantity: actualTotals[date]!)];
+    final actualDaily = [
+      for (final date in actualDates)
+        ForecastDailyPoint(date: date, quantity: actualTotals[date]!),
+    ];
     final categories = <String, double>{};
     for (final item in compatible) {
       final demand = item.forecastSummary?['next_28_day_demand'];
@@ -4557,9 +6737,11 @@ class _SnapshotOverviewDashboard extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
-              subtitle: Text(item.status == 'failed'
-                  ? 'Previous attempt failed${item.job['safe_error_code'] == null ? '' : ' · ${item.job['safe_error_code']}'} · open product to check current identity'
-                  : _snapshotStatusLabel(item.status)),
+              subtitle: Text(
+                item.status == 'failed'
+                    ? 'Previous attempt failed${item.job['safe_error_code'] == null ? '' : ' · ${item.job['safe_error_code']}'} · open product to check current identity'
+                    : _snapshotStatusLabel(item.status),
+              ),
               trailing: const Icon(LucideIcons.chevronRight, size: 16),
               onTap: () => onSelectProduct(item.productId),
             ),
@@ -4969,7 +7151,11 @@ class _SnapshotProductPanel extends StatelessWidget {
                 if (constraints.maxWidth < 620) {
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [title, const SizedBox(height: 12), forecastControls],
+                    children: [
+                      title,
+                      const SizedBox(height: 12),
+                      forecastControls,
+                    ],
                   );
                 }
                 return Row(
@@ -5131,19 +7317,22 @@ class _SnapshotProductPanel extends StatelessWidget {
                 child: LayoutBuilder(
                   builder: (context, constraints) {
                     if (constraints.maxWidth < 620) {
-                      return DropdownButton<ForecastWindow>(
-                        value: selectedWindow,
-                        items: ForecastWindow.values
-                            .map(
-                              (window) => DropdownMenuItem(
-                                value: window,
-                                child: Text(window.label),
-                              ),
-                            )
-                            .toList(growable: false),
-                        onChanged: (window) {
-                          if (window != null) onWindowChanged(window);
-                        },
+                      return SizedBox(
+                        width: 190,
+                        child: AppStyledDropdown<ForecastWindow>(
+                          value: selectedWindow,
+                          items: ForecastWindow.values
+                              .map(
+                                (window) => DropdownMenuItem(
+                                  value: window,
+                                  child: Text(window.label),
+                                ),
+                              )
+                              .toList(growable: false),
+                          onChanged: (window) {
+                            if (window != null) onWindowChanged(window);
+                          },
+                        ),
                       );
                     }
                     return _PeriodSelector(
@@ -5340,9 +7529,17 @@ class _SnapshotRoleCard extends StatelessWidget {
 // Read-only presentation adapter. All demand values come from the frozen API.
 // No operational analysis, stock reads, or restock submissions originate here.
 class _FrozenReceiptEvaluationPanel extends StatefulWidget {
-  const _FrozenReceiptEvaluationPanel({super.key, required this.api,
-    required this.jobsApi, required this.locationId, required this.products,
-    required this.sessionToken, required this.view, required this.onViewAccuracy, required this.onViewProduct});
+  const _FrozenReceiptEvaluationPanel({
+    super.key,
+    required this.api,
+    required this.jobsApi,
+    required this.locationId,
+    required this.products,
+    required this.sessionToken,
+    required this.view,
+    required this.onViewAccuracy,
+    required this.onViewProduct,
+  });
   final FrozenReceiptEvaluationService api;
   final ForecastingApiService jobsApi;
   final String locationId;
@@ -5352,31 +7549,55 @@ class _FrozenReceiptEvaluationPanel extends StatefulWidget {
   final VoidCallback onViewAccuracy;
   final VoidCallback onViewProduct;
   @override
-  State<_FrozenReceiptEvaluationPanel> createState() => _FrozenReceiptEvaluationPanelState();
+  State<_FrozenReceiptEvaluationPanel> createState() =>
+      _FrozenReceiptEvaluationPanelState();
 }
 
-class _FrozenReceiptEvaluationPanelState extends State<_FrozenReceiptEvaluationPanel> {
-  static const _models = {'mean28', 'lightgbm', 'blend', 'seasonal_experimental'};
+class _FrozenReceiptEvaluationPanelState
+    extends State<_FrozenReceiptEvaluationPanel> {
+  static const _models = {
+    'mean28',
+    'lightgbm',
+    'blend',
+    'seasonal_experimental',
+  };
   String _model = 'blend';
   String? _scope;
   String? _product;
   ForecastWindow _window = ForecastWindow.next28Days;
   _TrackingSection _trackingSection = _TrackingSection.accuracy;
+  bool _accuracyAllProducts = true;
   Map<String, dynamic>? _data;
   String? _error;
   bool _busy = false;
-  late final ForecastingApiService _cutoffJobs = _HistoricalCutoffJobsApi(widget.jobsApi);
+  late final ForecastingApiService _cutoffJobs = _HistoricalCutoffJobsApi(
+    widget.jobsApi,
+  );
   @override
-  void initState() { super.initState(); _load(); }
+  void initState() {
+    super.initState();
+    _load();
+  }
+
   Future<void> _load() async {
     if (_busy) return;
-    setState(() { _busy = true; _error = null; _data = null; });
+    setState(() {
+      _busy = true;
+      _error = null;
+      _data = null;
+    });
     try {
-      final value = await widget.api.loadFrozenReceiptEvaluation(sessionToken: widget.sessionToken);
-      final records = (value['records'] as List).map((r) => Map<String, dynamic>.from(r as Map)).toList();
+      final value = await widget.api.loadFrozenReceiptEvaluation(
+        sessionToken: widget.sessionToken,
+      );
+      final records = (value['records'] as List)
+          .map((r) => Map<String, dynamic>.from(r as Map))
+          .toList();
       if (value['run_key'] != 'receipt-backtest-2026-10-27' ||
-          value['prediction_sha256'] != 'e0d6373f0e424a310db11c97df5621557dced2bc53e4bd6dbccb4c57d9e050f0' ||
-          records.length != 416) throw const FormatException('Frozen run mismatch');
+          value['prediction_sha256'] !=
+              'e0d6373f0e424a310db11c97df5621557dced2bc53e4bd6dbccb4c57d9e050f0' ||
+          records.length != 416)
+        throw const FormatException('Frozen run mismatch');
       final ids = <String>{};
       final pairs = <String>{};
       for (final row in records) {
@@ -5384,30 +7605,48 @@ class _FrozenReceiptEvaluationPanelState extends State<_FrozenReceiptEvaluationP
         final model = row['model'].toString();
         final points = _monitoringDailyPoints(row, 'points');
         ids.add(id);
-        if (!_models.contains(model) || !pairs.add('$id|$model') || points.length != 28 ||
+        if (!_models.contains(model) ||
+            !pairs.add('$id|$model') ||
+            points.length != 28 ||
             (row['unit']?.toString().trim().isEmpty ?? true) ||
             DateTime.tryParse(row['generated_at']?.toString() ?? '') == null) {
           throw const FormatException('Invalid frozen record');
         }
         for (var i = 0; i < 28; i++) {
-          if (points[i].date != DateTime.utc(2026, 10, 27).add(Duration(days: i))) {
+          if (points[i].date !=
+              DateTime.utc(2026, 10, 27).add(Duration(days: i))) {
             throw const FormatException('Invalid frozen date');
           }
         }
       }
-      if (ids.length != 104) throw const FormatException('Frozen product scope mismatch');
+      if (ids.length != 104)
+        throw const FormatException('Frozen product scope mismatch');
+      _validateActualEvidence(value, records);
       if (mounted) setState(() => _data = value);
     } catch (e) {
-      if (mounted) setState(() => _error = e is ForecastApiException ? e.message : 'Frozen evaluation unavailable or invalid.');
-    } finally { if (mounted) setState(() => _busy = false); }
+      if (mounted)
+        setState(
+          () => _error = e is ForecastApiException
+              ? e.message
+              : 'Frozen evaluation unavailable or invalid.',
+        );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
-  List<Map<String, dynamic>> get _records => ((_data?['records'] as List?) ?? [])
-    .whereType<Map>().map((r) => Map<String, dynamic>.from(r)).toList();
+
+  List<Map<String, dynamic>> get _records =>
+      ((_data?['records'] as List?) ?? [])
+          .whereType<Map>()
+          .map((r) => Map<String, dynamic>.from(r))
+          .toList();
   Widget _method() => _ForecastMethodMenu(
     selectedModel: _model == 'blend' ? 'calibrated_blend' : _model,
     enabled: !_busy,
-    footerText: 'Frozen historical predictions only; operational restocking is disabled.',
-    onSelected: (value) => setState(() => _model = value == 'calibrated_blend' ? 'blend' : value),
+    footerText:
+        'Frozen historical predictions only; operational restocking is disabled.',
+    onSelected: (value) =>
+        setState(() => _model = value == 'calibrated_blend' ? 'blend' : value),
   );
   void _chooseProduct(String id) => setState(() => _product = id);
   void _windowChanged(ForecastWindow value) => setState(() => _window = value);
@@ -5415,228 +7654,812 @@ class _FrozenReceiptEvaluationPanelState extends State<_FrozenReceiptEvaluationP
     setState(() => _trackingSection = _TrackingSection.accuracy);
     widget.onViewAccuracy();
   }
-  String _category(String id) => widget.products.where((p) => p.id == id)
-      .map((p) => p.category).firstOrNull ?? 'Uncategorized';
+
+  String _category(String id) =>
+      widget.products
+          .where((p) => p.id == id)
+          .map((p) => p.category)
+          .firstOrNull ??
+      'Uncategorized';
   ForecastSnapshotItem _snapshot(Map<String, dynamic> row) {
     final id = row['product_id'].toString();
     final points = _monitoringDailyPoints(row, 'points');
-    return ForecastSnapshotItem(status: 'completed', product: {
-      'product_id': id, 'location_id': widget.locationId,
-      'name': row['name'], 'sku': row['sku'], 'unit': row['unit'], 'category': _category(id),
-    }, job: {'status': row['job_status']}, snapshot: {
-      'created_at': row['generated_at'], 'result_id': row['result_id'],
-      'summary': {
-        'daily': [for (final point in points) {'date': point.date.toIso8601String().substring(0, 10), 'quantity': point.quantity}],
-        'first_day_demand': points.first.quantity,
-        'next_7_day_demand': points.take(7).fold<double>(0, (a, p) => a + p.quantity),
-        'next_28_day_demand': points.fold<double>(0, (a, p) => a + p.quantity),
+    return ForecastSnapshotItem(
+      status: 'completed',
+      product: {
+        'product_id': id,
+        'location_id': widget.locationId,
+        'name': row['name'],
+        'sku': row['sku'],
+        'unit': row['unit'],
+        'category': _category(id),
       },
-    });
+      job: {'status': row['job_status']},
+      snapshot: {
+        'created_at': row['generated_at'],
+        'result_id': row['result_id'],
+        'summary': {
+          'daily': [
+            for (final point in points)
+              {
+                'date': point.date.toIso8601String().substring(0, 10),
+                'quantity': point.quantity,
+              },
+          ],
+          'first_day_demand': points.first.quantity,
+          'next_7_day_demand': points
+              .take(7)
+              .fold<double>(0, (a, p) => a + p.quantity),
+          'next_28_day_demand': points.fold<double>(
+            0,
+            (a, p) => a + p.quantity,
+          ),
+        },
+      },
+    );
   }
-  ForecastAnalysis _analysis(Map<String, dynamic> row, Map<String, dynamic> baseline) {
+
+  ForecastAnalysis _analysis(
+    Map<String, dynamic> row,
+    Map<String, dynamic> baseline,
+  ) {
     final points = _monitoringDailyPoints(row, 'points');
     final unit = row['unit'].toString();
     final reason = row['fallback_reason']?.toString();
     final actual = row['actual_model'].toString();
-    const stockWarning = 'Full historical replenishment policy is not evaluated: supplier, reservation and restock-cycle evidence is unavailable.';
-    PreliminaryRestockingInsight historicalInsight(Map<String, dynamic> source) {
+    const stockWarning =
+        'Full historical replenishment policy is not evaluated: supplier, reservation and restock-cycle evidence is unavailable.';
+    PreliminaryRestockingInsight historicalInsight(
+      Map<String, dynamic> source,
+    ) {
       final evidence = _historicalStock(source);
       final stock = double.tryParse('${evidence?['stock_at_cutoff']}');
       final suggested = double.tryParse('${evidence?['suggested_restock']}');
       final predicted = double.tryParse('${evidence?['predicted_demand']}');
-      final valid = evidence?['eligible'] == true && stock != null && stock.isFinite && stock >= 0 &&
-          suggested != null && suggested.isFinite && suggested >= 0 && predicted != null && predicted.isFinite && predicted >= 0;
+      final valid =
+          evidence?['eligible'] == true &&
+          stock != null &&
+          stock.isFinite &&
+          stock >= 0 &&
+          suggested != null &&
+          suggested.isFinite &&
+          suggested >= 0 &&
+          predicted != null &&
+          predicted.isFinite &&
+          predicted >= 0;
       return PreliminaryRestockingInsight(
-        status: valid ? 'available' : 'unavailable', planningHorizonDays: 28, inventoryUnit: unit,
+        status: valid ? 'available' : 'unavailable',
+        planningHorizonDays: 28,
+        inventoryUnit: unit,
         formula: 'max(0, ceiling(predicted demand - reconstructed inventory))',
-        forecastModel: source['actual_model'].toString(), forecastVersion: '1',
+        forecastModel: source['actual_model'].toString(),
+        forecastVersion: '1',
         usesExperimentalSeasonalForecast: false,
-        assumptions: const ['Opening stock less recorded receipt sales; assumes no unrecorded movements.'],
-        limitations: valid ? const ['Reconstructed stock, not a verified physical count. Cold-start guidance only; no supplier-policy or restock-cycle calculation.']
-            : const ['Historical stock could not be reconciled. No quantity is calculated.'],
-        requiresOwnerReview: true, incomingAndBackordersTreatedAsZero: false,
+        assumptions: const [
+          'Opening stock less recorded receipt sales; assumes no unrecorded movements.',
+        ],
+        limitations: valid
+            ? const [
+                'Reconstructed stock, not a verified physical count. Cold-start guidance only; no supplier-policy or restock-cycle calculation.',
+              ]
+            : const [
+                'Historical stock could not be reconciled. No quantity is calculated.',
+              ],
+        requiresOwnerReview: true,
+        incomingAndBackordersTreatedAsZero: false,
         reliabilityCode: valid ? 'provisional' : 'unavailable',
-        availableInventory: valid ? stock : null, suggestedRestockQuantity: valid ? suggested : null,
-        predictedDemand: predicted ?? _monitoringDailyPoints(source, 'points').fold<double>(0, (a, p) => a + p.quantity),
+        availableInventory: valid ? stock : null,
+        suggestedRestockQuantity: valid ? suggested : null,
+        predictedDemand:
+            predicted ??
+            _monitoringDailyPoints(
+              source,
+              'points',
+            ).fold<double>(0, (a, p) => a + p.quantity),
       );
     }
-    return ForecastAnalysis(schemaVersion: 'frozen-receipt-evaluation-v1',
-      dataAdapter: 'frozen_receipt_evaluation', synthetic: false, authorizedLocationId: widget.locationId,
-      product: ForecastProductSummary(productId: row['product_id'].toString(), locationId: widget.locationId,
-        name: row['name'].toString(), unit: unit, sku: row['sku']?.toString()),
-      forecast: ForecastSummary(requestedModel: _model, model: actual, version: '1',
-        provenance: 'reconstructed_receipts', generatedAt: DateTime.parse(row['generated_at'].toString()),
+
+    return ForecastAnalysis(
+      schemaVersion: 'frozen-receipt-evaluation-v1',
+      dataAdapter: 'frozen_receipt_evaluation',
+      synthetic: false,
+      authorizedLocationId: widget.locationId,
+      product: ForecastProductSummary(
+        productId: row['product_id'].toString(),
+        locationId: widget.locationId,
+        name: row['name'].toString(),
+        unit: unit,
+        sku: row['sku']?.toString(),
+      ),
+      forecast: ForecastSummary(
+        requestedModel: _model,
+        model: actual,
+        version: '1',
+        provenance: 'reconstructed_receipts',
+        generatedAt: DateTime.parse(row['generated_at'].toString()),
         sourceDataAsOf: DateTime.parse('2026-10-27T00:00:00+08:00'),
-        periodStart: '2026-10-27', periodEnd: '2026-11-23', horizonDays: 28, unit: unit,
-        totalQuantity: points.fold<double>(0, (a, p) => a + p.quantity), daily: points,
-        isColdStart: true, zeroIsUnknownDemand: false, coldStartReason: 'insufficient_history',
-        warnings: ['Only October 13–26 recorded receipts; stock availability is unknown.',
-          if (reason != null) 'Actual forecast producer: $actual; fallback: $reason.'],
-        isExperimental: false, experimentalFallbackReason: reason),
+        periodStart: '2026-10-27',
+        periodEnd: '2026-11-23',
+        horizonDays: 28,
+        unit: unit,
+        totalQuantity: points.fold<double>(0, (a, p) => a + p.quantity),
+        daily: points,
+        isColdStart: true,
+        zeroIsUnknownDemand: false,
+        coldStartReason: 'insufficient_history',
+        warnings: [
+          'Only October 13–26 recorded receipts; stock availability is unknown.',
+          if (reason != null)
+            'Actual forecast producer: $actual; fallback: $reason.',
+        ],
+        isExperimental: false,
+        experimentalFallbackReason: reason,
+      ),
       preliminaryRestockingInsight: historicalInsight(baseline),
       selectedModelPreliminaryInsight: historicalInsight(row),
-      recommendation: const RecommendationSummary(status: 'unavailable', policyType: 'not_evaluated',
-        policyVersion: 'not_evaluated', policyMessage: stockWarning, humanApprovalRequired: true,
-        approvedPurchaseDecision: false, purchaseOrderCreated: false, warnings: [stockWarning], explanations: []),
-      actualSales: const [], actualSalesError: 'Actual sales pending verified coverage.');
+      recommendation: const RecommendationSummary(
+        status: 'unavailable',
+        policyType: 'not_evaluated',
+        policyVersion: 'not_evaluated',
+        policyMessage: stockWarning,
+        humanApprovalRequired: true,
+        approvedPurchaseDecision: false,
+        purchaseOrderCreated: false,
+        warnings: [stockWarning],
+        explanations: [],
+      ),
+      actualSales: _actualFor(row),
+      actualSalesError: _verifiedDays == 0
+          ? 'Actual sales pending verified coverage.'
+          : null,
+    );
   }
-  Widget _picker(List<Map<String, dynamic>> rows, String id, {bool tracking = false}) {
+
+  static int _days(Map<String, dynamic> value) {
+    final evidence = value['historical_actuals_v1'];
+    if (evidence == null) return 0; // Older server: no certified data.
+    if (evidence is! Map ||
+        evidence['run_key'] != value['run_key'] ||
+        evidence['prediction_sha256'] != value['prediction_sha256'] ||
+        !const [0, 14, 28].contains(evidence['verified_days'])) {
+      throw const FormatException('Invalid historical coverage identity');
+    }
+    return (evidence['verified_days'] as num).toInt();
+  }
+
+  int get _verifiedDays => _data == null ? 0 : _days(_data!);
+  static void _validateActualEvidence(
+    Map<String, dynamic> value,
+    List<Map<String, dynamic>> records,
+  ) {
+    final n = _days(value);
+    if (n == 0) return;
+    final e = value['historical_actuals_v1'] as Map;
+    final coverage = e['coverage'];
+    final actual = e['actual_by_product'];
+    if (coverage is! List ||
+        coverage.length != n ||
+        actual is! Map ||
+        actual.length != 104 ||
+        DateTime.tryParse('${e['certified_at']}') == null) {
+      throw const FormatException('Invalid certified actuals');
+    }
+    for (var i = 0; i < n; i++) {
+      final day = DateTime.utc(2026, 10, 27).add(Duration(days: i));
+      final c = coverage[i];
+      if (c is! Map ||
+          c['date'] != day.toIso8601String().substring(0, 10) ||
+          c['receipt_count'] is! int ||
+          (c['receipt_count'] as int) < 0 ||
+          !RegExp(r'^[0-9a-f]{64}$').hasMatch('${c['receipt_sha256']}')) {
+        throw const FormatException('Invalid certified date');
+      }
+    }
+    for (final row in records.where((r) => r['model'] == 'mean28')) {
+      final a = actual[row['product_id']];
+      if (a is! Map ||
+          a['unit'] != row['unit'] ||
+          a['points'] is! List ||
+          (a['points'] as List).length != n) {
+        throw const FormatException('Invalid actual product scope');
+      }
+      final pts = _monitoringDailyPoints(
+        Map<String, dynamic>.from(a),
+        'points',
+      );
+      if (pts.length != n)
+        throw const FormatException('Invalid actual quantities');
+      for (var i = 0; i < n; i++) {
+        if (pts[i].date != DateTime.utc(2026, 10, 27).add(Duration(days: i))) {
+          throw const FormatException('Actual dates do not align');
+        }
+      }
+    }
+  }
+
+  List<ForecastDailyPoint> _actualFor(Map<String, dynamic> row) {
+    if (_verifiedDays == 0) return const [];
+    final e = _data!['historical_actuals_v1'] as Map;
+    final a = (e['actual_by_product'] as Map)[row['product_id']];
+    if (a is! Map || a['unit'] != row['unit']) return const [];
+    return _monitoringDailyPoints(Map<String, dynamic>.from(a), 'points');
+  }
+
+  // Pool errors only within the same unit. Aggregate in time before taking
+  // absolute errors for weekly/period totals; never pool unlike units.
+  List<ForecastPerformanceSummary> _accuracySummaries(
+    List<Map<String, dynamic>> rows,
+    int bucketDays,
+  ) {
+    final n = _verifiedDays;
+    if (n == 0 || bucketDays > n || n % bucketDays != 0) return const [];
+    final grouped = <String, List<Map<String, dynamic>>>{};
+    for (final row in rows) {
+      grouped
+          .putIfAbsent(row['unit'].toString().trim().toLowerCase(), () => [])
+          .add(row);
+    }
+    final result = <ForecastPerformanceSummary>[];
+    for (final entry in grouped.entries) {
+      var predicted = 0.0, actual = 0.0, absolute = 0.0, signed = 0.0;
+      var count = 0, zeroCount = 0;
+      for (final row in entry.value) {
+        final f = _monitoringDailyPoints(row, 'points');
+        final a = _actualFor(row);
+        if (f.length != 28 || a.length != n)
+          throw const FormatException('Incomplete comparison scope');
+        for (var i = 0; i < n; i += bucketDays) {
+          final fp = f
+              .skip(i)
+              .take(bucketDays)
+              .fold<double>(0, (sum, p) => sum + p.quantity);
+          final ap = a
+              .skip(i)
+              .take(bucketDays)
+              .fold<double>(0, (sum, p) => sum + p.quantity);
+          predicted += fp;
+          actual += ap;
+          absolute += (fp - ap).abs();
+          signed += fp - ap;
+          count++;
+          if (ap == 0) zeroCount++;
+        }
+      }
+      result.add(
+        ForecastPerformanceSummary(
+          inventoryUnit: entry.key,
+          evaluationCount: count,
+          zeroActualCount: zeroCount,
+          predictedTotal: predicted,
+          actualTotal: actual,
+          absoluteErrorTotal: absolute,
+          signedErrorTotal: signed,
+          wape: actual > 0 ? 100 * absolute / actual : null,
+          forecastBias: actual > 0 ? 100 * signed / actual : null,
+        ),
+      );
+    }
+    result.sort((a, b) => a.inventoryUnit.compareTo(b.inventoryUnit));
+    return result;
+  }
+
+  Widget _accuracyResults(List<Map<String, dynamic>> rows, String id) {
+    final n = _verifiedDays;
+    if (n == 0)
+      return const _TrackingForecastAccuracy(
+        report: null,
+        loading: false,
+        error:
+            'Pending verified actual sales coverage. WAPE and Bias are unavailable; missing receipts are not zero sales.',
+      );
+    final selected = _accuracyAllProducts
+        ? rows
+        : rows.where((r) => r['product_id'] == id).toList();
+    Widget summary(String label, int bucket) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            color: _trackingInk,
+          ),
+        ),
+        const SizedBox(height: 8),
+        _TrackingAccuracyTableCard(
+          child: _TrackingAccuracySummaryTable(
+            summaries: _accuracySummaries(selected, bucket),
+          ),
+        ),
+        const SizedBox(height: 16),
+      ],
+    );
+    final through = DateTime.utc(
+      2026,
+      10,
+      27,
+    ).add(Duration(days: n - 1)).toIso8601String().substring(0, 10);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _TrackingInfoNotice(
+          text:
+              '${n == 28 ? "Final" : "Interim"} recorded-sales backtest · $n/28 certified days through $through. '
+              'Forecasts use cold-start behavior. Stock availability is unknown; recorded sales may understate demand.',
+        ),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 12,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            _method(),
+            ChoiceChip(
+              label: const Text('All frozen products'),
+              selected: _accuracyAllProducts,
+              onSelected: (_) => setState(() => _accuracyAllProducts = true),
+            ),
+            ChoiceChip(
+              label: const Text('Selected product'),
+              selected: !_accuracyAllProducts,
+              onSelected: (_) => setState(() => _accuracyAllProducts = false),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        summary('Daily WAPE and Bias (product-day errors)', 1),
+        summary(
+          'Weekly WAPE and Bias (non-overlapping 7-day product totals)',
+          7,
+        ),
+        summary(
+          n == 28
+              ? 'Final 28-day WAPE and Bias (product totals)'
+              : 'Interim 14-day WAPE and Bias (product totals)',
+          n,
+        ),
+        const Text(
+          'WAPE = sum of absolute errors / sum of actual sales × 100. Bias = sum(forecast − actual) / sum(actual) × 100. '
+          'Zero actual totals are unavailable, not 0% error. Eligible evaluations count product-period pairs. Different inventory units are reported separately. '
+          'The overview chart scores the aggregate daily series, which can differ from pooled product-level WAPE.',
+          style: TextStyle(fontSize: 12, color: _trackingMuted),
+        ),
+      ],
+    );
+  }
+
+  Widget _picker(
+    List<Map<String, dynamic>> rows,
+    String id, {
+    bool tracking = false,
+  }) {
     final ids = rows.map((r) => r['product_id'].toString()).toSet();
-    final catalog = widget.products.where((item) => ids.contains(item.id)).toList();
+    final catalog = widget.products
+        .where((item) => ids.contains(item.id))
+        .toList();
     if (catalog.length == ids.length) {
-      return tracking ? _TrackingProductScopeMenu(items: catalog, selectedProductId: id,
-        enabled: true, onSelected: _chooseProduct) : _ProductPickerMenu(items: catalog,
-        selectedProductId: id, enabled: true, onSelected: _chooseProduct);
+      return tracking
+          ? _TrackingProductScopeMenu(
+              items: catalog,
+              selectedProductId: id,
+              enabled: true,
+              onSelected: _chooseProduct,
+            )
+          : _ProductPickerMenu(
+              items: catalog,
+              selectedProductId: id,
+              enabled: true,
+              onSelected: _chooseProduct,
+            );
     }
     // A later catalog edit must not remove a frozen product from selection.
-    return DropdownButton<String>(isExpanded: true, value: id,
-      items: [for (final row in rows) DropdownMenuItem(value: row['product_id'].toString(),
-        child: Text(row['name'].toString(), overflow: TextOverflow.ellipsis))],
-      onChanged: (v) { if (v != null) _chooseProduct(v); });
+    return AppStyledDropdown<String>(
+      value: id,
+      items: [
+        for (final row in rows)
+          DropdownMenuItem(
+            value: row['product_id'].toString(),
+            child: Text(
+              row['name'].toString(),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+      ],
+      onChanged: (v) {
+        if (v != null) _chooseProduct(v);
+      },
+    );
   }
+
   Map<String, dynamic>? _historicalStock(Map<String, dynamic> row) {
     final evidence = _data?['historical_preliminary_v1'];
-    if (evidence is! Map || evidence['prediction_sha256'] != _data?['prediction_sha256'] ||
-        evidence['cutoff'] != '2026-10-27' || evidence['records'] is! Map) return null;
+    if (evidence is! Map ||
+        evidence['prediction_sha256'] != _data?['prediction_sha256'] ||
+        evidence['cutoff'] != '2026-10-27' ||
+        evidence['records'] is! Map)
+      return null;
     final value = (evidence['records'] as Map)[row['result_id']?.toString()];
-    if (value is! Map || value['product_id'] != row['product_id'] || value['unit'] != row['unit'] || value['model'] != row['model']) return null;
+    if (value is! Map ||
+        value['product_id'] != row['product_id'] ||
+        value['unit'] != row['unit'] ||
+        value['model'] != row['model'])
+      return null;
     return Map<String, dynamic>.from(value);
   }
+
   StoreRestockPage? _historicalReviewPage() {
     final baseline = _records.where((r) => r['model'] == 'lightgbm').toList();
-    if (baseline.length != 104 || baseline.any((r) => _historicalStock(r) == null)) return null;
+    if (baseline.length != 104 ||
+        baseline.any((r) => _historicalStock(r) == null))
+      return null;
     final items = <ReplenishmentPriority>[];
     var unavailable = 0;
     for (final row in baseline) {
       final e = _historicalStock(row)!;
       final qty = double.tryParse('${e['suggested_restock']}');
-      if (e['eligible'] != true || qty == null || !qty.isFinite || qty < 0) { unavailable++; continue; }
-      if (qty > 0) items.add(ReplenishmentPriority(productId: row['product_id'].toString(),
-        productName: row['name'].toString(), sku: row['sku']?.toString() ?? '',
-        category: _category(row['product_id'].toString()), status: 'needs_review',
-        inventoryUnit: row['unit'].toString(), suggestedQuantity: qty));
+      if (e['eligible'] != true || qty == null || !qty.isFinite || qty < 0) {
+        unavailable++;
+        continue;
+      }
+      if (qty > 0)
+        items.add(
+          ReplenishmentPriority(
+            productId: row['product_id'].toString(),
+            productName: row['name'].toString(),
+            sku: row['sku']?.toString() ?? '',
+            category: _category(row['product_id'].toString()),
+            status: 'needs_review',
+            inventoryUnit: row['unit'].toString(),
+            suggestedQuantity: qty,
+          ),
+        );
     }
     // Do not rank unlike inventory units by raw numeric quantities.
-    items.sort((a,b) => a.productName.toLowerCase().compareTo(b.productName.toLowerCase()));
-    return StoreRestockPage(view: 'actionable', page: 1, pageCount: 1,
-      totalProducts: baseline.length, totalCount: items.length, currentCount: baseline.length - unavailable,
-      activeCount: baseline.length, missingCount: 0, staleCount: 0, unavailableCount: unavailable,
-      items: items, unavailableItems: const []);
+    items.sort(
+      (a, b) =>
+          a.productName.toLowerCase().compareTo(b.productName.toLowerCase()),
+    );
+    return StoreRestockPage(
+      view: 'actionable',
+      page: 1,
+      pageCount: 1,
+      totalProducts: baseline.length,
+      totalCount: items.length,
+      currentCount: baseline.length - unavailable,
+      activeCount: baseline.length,
+      missingCount: 0,
+      staleCount: 0,
+      unavailableCount: unavailable,
+      items: items,
+      unavailableItems: const [],
+    );
   }
+
   Widget _overview(List<Map<String, dynamic>> rows) {
     final items = rows.map(_snapshot).toList(growable: false);
-    final page = ForecastSnapshotPage(page: 1, pageSize: items.length, totalCount: items.length,
-      pageCount: 1, items: items);
+    final page = ForecastSnapshotPage(
+      page: 1,
+      pageSize: items.length,
+      totalCount: items.length,
+      pageCount: 1,
+      items: items,
+      actualSalesByProduct: {
+        for (final row in rows) row['product_id'].toString(): _actualFor(row),
+      },
+      salesHistoryCoverage: {
+        'available': true,
+        'total': rows.length,
+        'no_sales': 0,
+        'limited': rows.length,
+        'sufficient': 0,
+        'not_evaluated': 0,
+      },
+    );
     final reviewPage = _historicalReviewPage();
-    return ForecastOverviewDashboard(snapshot: _savedPortfolio(page), savedPage: page,
-      historicalReadOnly: true, selectedModel: _model, restockPage: reviewPage,
-      restockError: reviewPage == null ? 'Reconstructed historical inventory has not been loaded.' : null,
-      onShowRestockPriorities: reviewPage == null ? null : () => showDialog<void>(context: context,
-        builder: (dialogContext) => AlertDialog(title: const Text('Historical preliminary shortfalls'),
-          content: SizedBox(width: 650, height: 440, child: ListView(children: [
-            const Text('LightGBM selection (Mean28 fallback). Reconstructed inventory; review only, not operational orders.'),
-            for (final item in reviewPage.items) ListTile(title: Text(item.productName),
-              subtitle: Text('Preliminary shortfall: ${_quantity(item.suggestedQuantity ?? 0)} ${item.inventoryUnit}'),
-              onTap: () { Navigator.of(dialogContext).pop(); _chooseProduct(item.productId); widget.onViewProduct(); }),
-          ])), actions: [TextButton(onPressed: () => Navigator.of(dialogContext).pop(), child: const Text('Close'))])),
-      selectedScopeKey: _scope, onScopeChanged: (v) => setState(() => _scope = v),
-      controls: _method(), selectedWindow: _window, onWindowChanged: _windowChanged,
+    return ForecastOverviewDashboard(
+      snapshot: _savedPortfolio(page),
+      savedPage: page,
+      historicalReadOnly: true,
+      selectedModel: _model,
+      restockPage: reviewPage,
+      onShowSalesHistory: () => showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Historical training coverage'),
+          content: Text(
+            '${rows.length} frozen products had recorded sales in the October 13–26 training window. '
+            'All have limited history for this backtest; this is not verified in-stock coverage. '
+            '16 sold products are outside the frozen common scope. Evaluation days certified: $_verifiedDays/28.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      ),
+      restockError: reviewPage == null
+          ? 'Reconstructed historical inventory has not been loaded.'
+          : null,
+      onShowRestockPriorities: reviewPage == null
+          ? null
+          : () => showDialog<void>(
+              context: context,
+              builder: (dialogContext) => AlertDialog(
+                title: const Text('Historical preliminary shortfalls'),
+                content: SizedBox(
+                  width: 650,
+                  height: 440,
+                  child: ListView(
+                    children: [
+                      const Text(
+                        'LightGBM selection (Mean28 fallback). Reconstructed inventory; review only, not operational orders.',
+                      ),
+                      for (final item in reviewPage.items)
+                        ListTile(
+                          title: Text(item.productName),
+                          subtitle: Text(
+                            'Preliminary shortfall: ${_quantity(item.suggestedQuantity ?? 0)} ${item.inventoryUnit}',
+                          ),
+                          onTap: () {
+                            Navigator.of(dialogContext).pop();
+                            _chooseProduct(item.productId);
+                            widget.onViewProduct();
+                          },
+                        ),
+                    ],
+                  ),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.of(dialogContext).pop(),
+                    child: const Text('Close'),
+                  ),
+                ],
+              ),
+            ),
+      selectedScopeKey: _scope,
+      onScopeChanged: (v) => setState(() => _scope = v),
+      controls: _method(),
+      selectedWindow: _window,
+      onWindowChanged: _windowChanged,
       onViewForecastAccuracy: _accuracy,
-      onSelectProduct: (id) { _chooseProduct(id); widget.onViewProduct(); });
+      onSelectProduct: (id) {
+        _chooseProduct(id);
+        widget.onViewProduct();
+      },
+    );
   }
-  Widget _productView(List<Map<String, dynamic>> rows, Map<String, dynamic> row) {
+
+  Widget _productView(
+    List<Map<String, dynamic>> rows,
+    Map<String, dynamic> row,
+  ) {
     final id = row['product_id'].toString();
-    final baseline = _records.firstWhere((r) => r['product_id'] == id && r['model'] == 'lightgbm');
+    final baseline = _records.firstWhere(
+      (r) => r['product_id'] == id && r['model'] == 'lightgbm',
+    );
     final analysis = _analysis(row, baseline);
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Expanded(child: _picker(rows, id)), const SizedBox(width: 12),
-        if (MediaQuery.sizeOf(context).width >= 640) ...[
-          Padding(padding: const EdgeInsets.only(top: 10), child: Text('${rows.indexOf(row) + 1} of ${rows.length}',
-            style: const TextStyle(fontSize: 12, color: _forecastMuted))), const SizedBox(width: 8),
-        ],
-        _ProductStepButton(tooltip: 'Previous product', icon: LucideIcons.chevronLeft,
-          onPressed: () { final i = rows.indexOf(row); if (i > 0) _chooseProduct(rows[i - 1]['product_id'].toString()); }),
-        const SizedBox(width: 6),
-        _ProductStepButton(tooltip: 'Next product', icon: LucideIcons.chevronRight,
-          onPressed: () { final i = rows.indexOf(row); if (i + 1 < rows.length) _chooseProduct(rows[i + 1]['product_id'].toString()); }),
-        const SizedBox(width: 6),
-        PopupMenuButton<String>(tooltip: 'Restocking inputs unavailable in historical mode', enabled: false,
-          icon: const Icon(LucideIcons.ellipsis, size: 18, color: _forecastMuted),
-          itemBuilder: (_) => const [PopupMenuItem(value: 'inputs', child: Text('Restocking inputs'))]),
-      ]),
-      const SizedBox(height: 4),
-      Wrap(spacing: 8, runSpacing: 4, children: [
-        Text(_category(id), style: const TextStyle(fontSize: 14, color: _forecastMuted)),
-        const Text('·', style: TextStyle(color: _forecastFaint)),
-        Text(row['sku']?.toString() ?? '', style: const TextStyle(fontSize: 14, color: _forecastMuted)),
-        const Text('·', style: TextStyle(color: _forecastFaint)),
-        Text('Sold in ${row['unit']}', style: const TextStyle(fontSize: 14, color: _forecastMuted)),
-      ]),
-      const SizedBox(height: 12),
-      Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-        _method(), const Text('Frozen forecast'),
-        OutlinedButton.icon(onPressed: null, icon: const Icon(LucideIcons.refreshCw, size: 16), label: const Text('Prepare forecast')),
-      ]),
-      const SizedBox(height: 24),
-      ForecastAnalysisPanel(analysis: analysis, selectedWindow: _window,
-        onWindowChanged: _windowChanged, onViewForecastAccuracy: _accuracy),
-    ]);
-  }
-  Widget _tracking(List<Map<String, dynamic>> rows, String id) {
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      _TrackingSectionSelector(value: _trackingSection, onChanged: (v) => setState(() => _trackingSection = v)),
-      const SizedBox(height: 16),
-      if (_trackingSection == _TrackingSection.records) ...[
-        _TrackingRestockRecords(hasProductSelection: true, productScope: _picker(rows, id, tracking: true),
-          items: const [], loading: false, error: 'Historical restock records are not evaluated in this demand-only backtest.',
-          onReconcile: (_) {}, mutatingRecommendationId: null),
-        const SizedBox(height: 12), const _TrackingRestockTransparency(),
-      ] else ...[
-        Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: Colors.white,
-          border: Border.all(color: _trackingLine), borderRadius: BorderRadius.circular(12)),
-          child: Align(alignment: Alignment.centerLeft, child: SizedBox(width: 280,
-            child: _picker(rows, id, tracking: true)))),
-        const SizedBox(height: 16),
-        const _TrackingForecastAccuracy(report: null, loading: false,
-          error: 'Pending verified actual sales coverage. WAPE and Bias are unavailable; missing receipts are not zero sales.'),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(child: _picker(rows, id)),
+            const SizedBox(width: 12),
+            if (MediaQuery.sizeOf(context).width >= 640) ...[
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: Text(
+                  '${rows.indexOf(row) + 1} of ${rows.length}',
+                  style: const TextStyle(fontSize: 12, color: _forecastMuted),
+                ),
+              ),
+              const SizedBox(width: 8),
+            ],
+            _ProductStepButton(
+              tooltip: 'Previous product',
+              icon: LucideIcons.chevronLeft,
+              onPressed: () {
+                final i = rows.indexOf(row);
+                if (i > 0) _chooseProduct(rows[i - 1]['product_id'].toString());
+              },
+            ),
+            const SizedBox(width: 6),
+            _ProductStepButton(
+              tooltip: 'Next product',
+              icon: LucideIcons.chevronRight,
+              onPressed: () {
+                final i = rows.indexOf(row);
+                if (i + 1 < rows.length)
+                  _chooseProduct(rows[i + 1]['product_id'].toString());
+              },
+            ),
+            const SizedBox(width: 6),
+            PopupMenuButton<String>(
+              tooltip: 'Restocking inputs unavailable in historical mode',
+              enabled: false,
+              icon: const Icon(
+                LucideIcons.ellipsis,
+                size: 18,
+                color: _forecastMuted,
+              ),
+              itemBuilder: (_) => const [
+                PopupMenuItem(
+                  value: 'inputs',
+                  child: Text('Restocking inputs'),
+                ),
+              ],
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            Text(
+              _category(id),
+              style: const TextStyle(fontSize: 14, color: _forecastMuted),
+            ),
+            const Text('·', style: TextStyle(color: _forecastFaint)),
+            Text(
+              row['sku']?.toString() ?? '',
+              style: const TextStyle(fontSize: 14, color: _forecastMuted),
+            ),
+            const Text('·', style: TextStyle(color: _forecastFaint)),
+            Text(
+              'Sold in ${row['unit']}',
+              style: const TextStyle(fontSize: 14, color: _forecastMuted),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 12,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            _method(),
+            const Text('Frozen forecast'),
+            OutlinedButton.icon(
+              onPressed: null,
+              icon: const Icon(LucideIcons.refreshCw, size: 16),
+              label: const Text('Prepare forecast'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 24),
+        ForecastAnalysisPanel(
+          analysis: analysis,
+          selectedWindow: _window,
+          onWindowChanged: _windowChanged,
+          onViewForecastAccuracy: _accuracy,
+        ),
       ],
-    ]);
+    );
   }
+
+  Widget _tracking(List<Map<String, dynamic>> rows, String id) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _TrackingSectionSelector(
+          value: _trackingSection,
+          onChanged: (v) => setState(() => _trackingSection = v),
+        ),
+        const SizedBox(height: 16),
+        if (_trackingSection == _TrackingSection.records) ...[
+          _TrackingRestockRecords(
+            hasProductSelection: true,
+            productScope: _picker(rows, id, tracking: true),
+            items: const [],
+            loading: false,
+            error:
+                'Historical restock records are not evaluated in this demand-only backtest.',
+            onReconcile: (_) {},
+            mutatingRecommendationId: null,
+          ),
+          const SizedBox(height: 12),
+          const _TrackingRestockTransparency(),
+        ] else ...[
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              border: Border.all(color: _trackingLine),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: SizedBox(
+                width: 280,
+                child: _picker(rows, id, tracking: true),
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          _accuracyResults(rows, id),
+        ],
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    if (_busy) return const SizedBox(height: 360, child: Center(child: CircularProgressIndicator()));
-    if (_error != null) return _MessageCard(icon: LucideIcons.cloudOff,
-      title: 'Historical evaluation unavailable', message: _error!, actionLabel: 'Try again', onAction: _load);
+    if (_busy)
+      return const SizedBox(
+        height: 360,
+        child: Center(child: CircularProgressIndicator()),
+      );
+    if (_error != null)
+      return _MessageCard(
+        icon: LucideIcons.cloudOff,
+        title: 'Historical evaluation unavailable',
+        message: _error!,
+        actionLabel: 'Try again',
+        onAction: _load,
+      );
     if (_data == null) return const SizedBox.shrink();
     final rows = _records.where((r) => r['model'] == _model).toList();
     if (rows.isEmpty) return const Text('No frozen model records.');
-    final row = rows.firstWhere((r) => r['product_id'] == _product, orElse: () => rows.first);
+    final row = rows.firstWhere(
+      (r) => r['product_id'] == _product,
+      orElse: () => rows.first,
+    );
     final fallback = rows.where((r) => r['fallback_reason'] != null).length;
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Text('Historical Backtest · Oct 27–Nov 23, 2026 · 104 products · 416 frozen results · Read-only',
-        style: const TextStyle(fontSize: 12, color: _forecastMuted)),
-      Text('Generated November 29 using recorded October 13–26 receipts. '
-        '${fallback > 0 ? "$fallback of 104 selected-model results used Mean28 fallback. " : "Mean28 baseline. "}'
-        'Category labels use the current catalog; stock is reconstructed from opening balances and recorded sales, not verified physical stock.',
-        style: const TextStyle(fontSize: 12, color: _forecastMuted)),
-      const SizedBox(height: 4),
-      Align(alignment: Alignment.centerLeft, child: _ForecastDefinition(label: 'Frozen evaluation evidence',
-        definition: 'Training SHA-256: ${_data!['training_sha256']}\nPrediction SHA-256: ${_data!['prediction_sha256']}\nFrozen at: ${_data!['frozen_at']} · 16 products excluded.')),
-      const SizedBox(height: 12),
-      switch (widget.view) {
-        _ForecastingView.overview => _overview(rows),
-        _ForecastingView.product => _productView(rows, row),
-        _ForecastingView.tracking => _tracking(rows, row['product_id'].toString()),
-        _ForecastingView.jobs => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const Text('All jobs for the October 27 cutoff (including excluded or superseded attempts). Request and completion dates are actual execution dates.',
-            style: TextStyle(fontSize: 12, color: _forecastMuted)),
-          const SizedBox(height: 12),
-          ForecastJobsView(key: const ValueKey('historical-cutoff-jobs'),
-            api: _cutoffJobs, sessionToken: widget.sessionToken, active: true),
-        ]),
-      },
-    ]);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'Historical Backtest · Oct 27–Nov 23, 2026 · 104 products · 416 frozen results · Read-only',
+          style: const TextStyle(fontSize: 12, color: _forecastMuted),
+        ),
+        Text(
+          'Verified evaluation receipt coverage: $_verifiedDays/28 days. Generated November 29 using recorded October 13–26 receipts. '
+          '${fallback > 0 ? "$fallback of 104 selected-model results used Mean28 fallback. " : "Mean28 baseline. "}'
+          'Category labels use the current catalog; stock is reconstructed from opening balances and recorded sales, not verified physical stock.',
+          style: const TextStyle(fontSize: 12, color: _forecastMuted),
+        ),
+        const SizedBox(height: 4),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: _ForecastDefinition(
+            label: 'Frozen evaluation evidence',
+            definition:
+                'Training SHA-256: ${_data!['training_sha256']}\nPrediction SHA-256: ${_data!['prediction_sha256']}\nFrozen at: ${_data!['frozen_at']} · 16 products excluded.',
+          ),
+        ),
+        const SizedBox(height: 12),
+        switch (widget.view) {
+          _ForecastingView.overview => _overview(rows),
+          _ForecastingView.product => _productView(rows, row),
+          _ForecastingView.tracking => _tracking(
+            rows,
+            row['product_id'].toString(),
+          ),
+          _ForecastingView.jobs => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'All jobs for the October 27 cutoff (including excluded or superseded attempts). Request and completion dates are actual execution dates.',
+                style: TextStyle(fontSize: 12, color: _forecastMuted),
+              ),
+              const SizedBox(height: 12),
+              ForecastJobsView(
+                key: const ValueKey('historical-cutoff-jobs'),
+                api: _cutoffJobs,
+                sessionToken: widget.sessionToken,
+                active: true,
+              ),
+            ],
+          ),
+        },
+      ],
+    );
   }
 }
 
@@ -5645,25 +8468,48 @@ class _HistoricalCutoffJobsApi implements ForecastingApiService {
   const _HistoricalCutoffJobsApi(this.delegate);
   final ForecastingApiService delegate;
   @override
-  Future<ForecastJobsPage> loadForecastJobs({required String sessionToken, required int page,
-    required int pageSize, required bool latestOnly, String? search, String? model,
-    String? status, String? fromDate, String? toDate}) => delegate.loadForecastJobs(
-      sessionToken: sessionToken, page: page, pageSize: pageSize, latestOnly: latestOnly,
-      search: search, model: model, status: status, fromDate: '2026-10-27', toDate: '2026-10-27');
+  Future<ForecastJobsPage> loadForecastJobs({
+    required String sessionToken,
+    required int page,
+    required int pageSize,
+    required bool latestOnly,
+    String? search,
+    String? model,
+    String? status,
+    String? fromDate,
+    String? toDate,
+  }) => delegate.loadForecastJobs(
+    sessionToken: sessionToken,
+    page: page,
+    pageSize: pageSize,
+    latestOnly: latestOnly,
+    search: search,
+    model: model,
+    status: status,
+    fromDate: '2026-10-27',
+    toDate: '2026-10-27',
+  );
   @override
-  dynamic noSuchMethod(Invocation invocation) => throw UnsupportedError('Historical mode is read-only');
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnsupportedError('Historical mode is read-only');
 }
 
 class _HistoricalSimulationDialog extends StatefulWidget {
-  const _HistoricalSimulationDialog({required this.products, required this.api, required this.sessionToken});
+  const _HistoricalSimulationDialog({
+    required this.products,
+    required this.api,
+    required this.sessionToken,
+  });
   final List<InventoryItem> products;
   final HistoricalForecastService api;
   final String sessionToken;
   @override
-  State<_HistoricalSimulationDialog> createState() => _HistoricalSimulationDialogState();
+  State<_HistoricalSimulationDialog> createState() =>
+      _HistoricalSimulationDialogState();
 }
 
-class _HistoricalSimulationDialogState extends State<_HistoricalSimulationDialog> {
+class _HistoricalSimulationDialogState
+    extends State<_HistoricalSimulationDialog> {
   late String _productId = widget.products.first.id;
   String _model = 'lightgbm';
   final _cutoff = TextEditingController(text: '2026-11-01');
@@ -5673,49 +8519,144 @@ class _HistoricalSimulationDialogState extends State<_HistoricalSimulationDialog
   Map<String, dynamic>? _result;
   Future<void> _run() async {
     if (_busy) return;
-    setState(() { _busy = true; _error = null; _result = null; });
+    setState(() {
+      _busy = true;
+      _error = null;
+      _result = null;
+    });
     try {
-      final result = await widget.api.loadHistoricalSimulation(productId: _productId,
-        sessionToken: widget.sessionToken, model: _model, cutoff: _cutoff.text.trim(),
-        actualThrough: _through.text.trim());
+      final result = await widget.api.loadHistoricalSimulation(
+        productId: _productId,
+        sessionToken: widget.sessionToken,
+        model: _model,
+        cutoff: _cutoff.text.trim(),
+        actualThrough: _through.text.trim(),
+      );
       if (mounted) setState(() => _result = result);
     } catch (error) {
-      if (mounted) setState(() => _error = error is ForecastApiException ? error.message : 'Historical simulation unavailable.');
-    } finally { if (mounted) setState(() => _busy = false); }
+      if (mounted)
+        setState(
+          () => _error = error is ForecastApiException
+              ? error.message
+              : 'Historical simulation unavailable.',
+        );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
+
   @override
-  void dispose() { _cutoff.dispose(); _through.dispose(); super.dispose(); }
-  List<ForecastDailyPoint> _points(String key) => ((_result?[key] as List?) ?? [])
-      .whereType<Map>().map((row) => ForecastDailyPoint.fromJson(Map<String, dynamic>.from(row))).toList();
+  void dispose() {
+    _cutoff.dispose();
+    _through.dispose();
+    super.dispose();
+  }
+
+  List<ForecastDailyPoint> _points(String key) =>
+      ((_result?[key] as List?) ?? [])
+          .whereType<Map>()
+          .map(
+            (row) =>
+                ForecastDailyPoint.fromJson(Map<String, dynamic>.from(row)),
+          )
+          .toList();
   @override
-  Widget build(BuildContext context) => Dialog(child: ConstrainedBox(
-    constraints: const BoxConstraints(maxWidth: 850),
-    child: SingleChildScrollView(padding: const EdgeInsets.all(20), child: Column(
-      mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Row(children: [const Expanded(child: Text('Historical Simulation', style: TextStyle(fontSize: 20))),
-          IconButton(onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close))]),
-        const Text('Read-only replay using Mean28 or LightGBM. Training ends the day before the cutoff. Results are not operational forecasts.'),
-        DropdownButton<String>(value: _productId, isExpanded: true,
-          items: widget.products.map((p) => DropdownMenuItem(value: p.id, child: Text(p.name, overflow: TextOverflow.ellipsis))).toList(),
-          onChanged: _busy ? null : (value) => setState(() { _productId = value!; _result = null; })),
-        DropdownButton<String>(value: _model, items: const [DropdownMenuItem(value: 'lightgbm', child: Text('LightGBM')),
-          DropdownMenuItem(value: 'mean28', child: Text('Mean28'))],
-          onChanged: _busy ? null : (value) => setState(() { _model = value!; _result = null; })),
-        TextField(controller: _cutoff, enabled: !_busy, onChanged: (_) => setState(() => _result = null),
-          decoration: const InputDecoration(labelText: 'Forecast cutoff (YYYY-MM-DD)')),
-        TextField(controller: _through, enabled: !_busy, onChanged: (_) => setState(() => _result = null),
-          decoration: const InputDecoration(labelText: 'Compare actual sales through (YYYY-MM-DD)')),
-        TextButton(onPressed: _busy ? null : _run, child: Text(_busy ? 'Calculating…' : 'Run Historical Simulation')),
-        if (_error != null) Text(_error!, style: const TextStyle(color: Colors.red)),
-        if (_result != null) ...[
-          Text('Training ends ${_result!['training_end']} · actual model ${_result!['model']}'),
-          _OverviewForecastChart(actualPoints: _points('actual_sales'), forecastPoints: _points('forecast'),
-            unit: _result!['unit']?.toString(), includesSimulation: true,
-            emptyMessage: 'No usable historical comparison is available.'),
-          Text(_result!['limitation']?.toString() ?? ''),
-        ],
-      ])),
-  ));
+  Widget build(BuildContext context) => Dialog(
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 850),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'Historical Simulation',
+                    style: TextStyle(fontSize: 20),
+                  ),
+                ),
+                IconButton(
+                  onPressed: () => Navigator.pop(context),
+                  icon: const Icon(Icons.close),
+                ),
+              ],
+            ),
+            const Text(
+              'Read-only replay using Mean28 or LightGBM. Training ends the day before the cutoff. Results are not operational forecasts.',
+            ),
+            AppStyledDropdown<String>(
+              value: _productId,
+              items: widget.products
+                  .map(
+                    (p) => DropdownMenuItem(
+                      value: p.id,
+                      child: Text(p.name, overflow: TextOverflow.ellipsis),
+                    ),
+                  )
+                  .toList(),
+              onChanged: _busy
+                  ? null
+                  : (value) => setState(() {
+                      _productId = value!;
+                      _result = null;
+                    }),
+            ),
+            AppStyledDropdown<String>(
+              value: _model,
+              items: const [
+                DropdownMenuItem(value: 'lightgbm', child: Text('LightGBM')),
+                DropdownMenuItem(value: 'mean28', child: Text('Mean28')),
+              ],
+              onChanged: _busy
+                  ? null
+                  : (value) => setState(() {
+                      _model = value!;
+                      _result = null;
+                    }),
+            ),
+            TextField(
+              controller: _cutoff,
+              enabled: !_busy,
+              onChanged: (_) => setState(() => _result = null),
+              decoration: const InputDecoration(
+                labelText: 'Forecast cutoff (YYYY-MM-DD)',
+              ),
+            ),
+            TextField(
+              controller: _through,
+              enabled: !_busy,
+              onChanged: (_) => setState(() => _result = null),
+              decoration: const InputDecoration(
+                labelText: 'Compare actual sales through (YYYY-MM-DD)',
+              ),
+            ),
+            TextButton(
+              onPressed: _busy ? null : _run,
+              child: Text(_busy ? 'Calculating…' : 'Run Historical Simulation'),
+            ),
+            if (_error != null)
+              Text(_error!, style: const TextStyle(color: Colors.red)),
+            if (_result != null) ...[
+              Text(
+                'Training ends ${_result!['training_end']} · actual model ${_result!['model']}',
+              ),
+              _OverviewForecastChart(
+                actualPoints: _points('actual_sales'),
+                forecastPoints: _points('forecast'),
+                unit: _result!['unit']?.toString(),
+                includesSimulation: true,
+                emptyMessage: 'No usable historical comparison is available.',
+              ),
+              Text(_result!['limitation']?.toString() ?? ''),
+            ],
+          ],
+        ),
+      ),
+    ),
+  );
 }
 
 class ForecastOverviewDashboard extends StatelessWidget {
@@ -5816,7 +8757,8 @@ class ForecastOverviewDashboard extends StatelessWidget {
             alignment: Alignment.centerLeft,
             child: _ForecastDefinition(
               label: 'Outdated forecast information',
-              definition: 'Some saved forecasts may be outdated. Charts retain their original forecast dates and should not be interpreted as current store-wide demand estimates.',
+              definition:
+                  'Some saved forecasts may be outdated. Charts retain their original forecast dates and should not be interpreted as current store-wide demand estimates.',
               iconOnly: true,
             ),
           ),
@@ -5855,25 +8797,33 @@ class ForecastOverviewDashboard extends StatelessWidget {
             final availableScopes = savedPage == null
                 ? _buildOverviewScopes(products, analyses)
                 : _savedScopes(savedPage!, products);
-            final selectedScope = availableScopes.where((scope) =>
-                scope.key == selectedScopeKey).firstOrNull ?? availableScopes.firstOrNull;
+            final selectedScope =
+                availableScopes
+                    .where((scope) => scope.key == selectedScopeKey)
+                    .firstOrNull ??
+                availableScopes.firstOrNull;
             final priorities = _PlanningPriorityCard(
-                    historicalReadOnly: historicalReadOnly,
-                    restockPage: savedPage == null ? null : restockPage,
-                    loading: savedPage != null && restockLoading,
-                    error: savedPage == null ? null : restockError,
-                    onShowAll: onShowRestockPriorities,
-                    onShowGuide: onShowRestockGuide,
-                    scopeLabel: selectedScopeKey == null ? 'Entire store'
-                        : selectedScope?.label ?? 'Selected scope',
-                    unavailable: savedPage != null && restockPage == null,
-                    priorities: savedPage == null
-                        ? value.priorities.where((item) => selectedScope == null ||
-                            selectedScope.productIds.contains(item.productId))
-                            .toList(growable: false)
-                        : restockPage?.items ?? const <ReplenishmentPriority>[],
-                    onSelectProduct: onSelectRestockProduct ?? onSelectProduct,
-                   );
+              historicalReadOnly: historicalReadOnly,
+              restockPage: savedPage == null ? null : restockPage,
+              loading: savedPage != null && restockLoading,
+              error: savedPage == null ? null : restockError,
+              onShowAll: onShowRestockPriorities,
+              onShowGuide: onShowRestockGuide,
+              scopeLabel: selectedScopeKey == null
+                  ? 'Entire store'
+                  : selectedScope?.label ?? 'Selected scope',
+              unavailable: savedPage != null && restockPage == null,
+              priorities: savedPage == null
+                  ? value.priorities
+                        .where(
+                          (item) =>
+                              selectedScope == null ||
+                              selectedScope.productIds.contains(item.productId),
+                        )
+                        .toList(growable: false)
+                  : restockPage?.items ?? const <ReplenishmentPriority>[],
+              onSelectProduct: onSelectRestockProduct ?? onSelectProduct,
+            );
             final supporting = Column(
               children: [
                 _CategoryOutlookCard(snapshot: value, window: selectedWindow),
@@ -5883,7 +8833,7 @@ class ForecastOverviewDashboard extends StatelessWidget {
                   const _DemoSalesHistoryCoverageCard()
                 else
                   _CompactSalesEvidenceCard(
-                    savedCoverage: loading ? null : savedPage?.salesHistoryCoverage,
+                    savedCoverage: savedPage?.salesHistoryCoverage,
                     onViewBreakdown: onShowSalesHistory,
                   ),
               ],
@@ -5943,14 +8893,20 @@ class _StoreOutlookCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scopes = savedPage == null ? _buildOverviewScopes(products, analyses) : _savedScopes(savedPage!, products);
+    final scopes = savedPage == null
+        ? _buildOverviewScopes(products, analyses)
+        : _savedScopes(savedPage!, products);
     final selected = scopes.cast<_OverviewScope?>().firstWhere(
       (scope) => scope?.key == selectedScopeKey,
       orElse: () {
         if (savedPage != null) {
           for (final scope in scopes) {
             if (scope.kind == _OverviewScopeKind.unit &&
-                savedPage!.items.any((item) => scope.productIds.contains(item.productId) && item.status == 'completed')) {
+                savedPage!.items.any(
+                  (item) =>
+                      scope.productIds.contains(item.productId) &&
+                      item.status == 'completed',
+                )) {
               return scope;
             }
           }
@@ -5960,52 +8916,93 @@ class _StoreOutlookCard extends StatelessWidget {
     );
     final scopeRows = savedPage == null || selected == null
         ? const <ForecastSnapshotItem>[]
-        : savedPage!.items.where((item) => selected.productIds.contains(item.productId)).toList(growable: false);
+        : savedPage!.items
+              .where((item) => selected.productIds.contains(item.productId))
+              .toList(growable: false);
     final usableRows = _overviewUsableSavedItems(scopeRows);
     final compatibleRows = savedPage == null || selected?.unit == null
         ? usableRows
-        : usableRows.where((row) =>
-            row.product['unit']?.toString().trim().toLowerCase() ==
-            selected!.unit.trim().toLowerCase()).toList(growable: false);
+        : usableRows
+              .where(
+                (row) =>
+                    row.product['unit']?.toString().trim().toLowerCase() ==
+                    selected!.unit.trim().toLowerCase(),
+              )
+              .toList(growable: false);
     String? firstSavedDate(ForecastSnapshotItem row) {
       final daily = row.forecastSummary?['daily'];
       return daily is List && daily.isNotEmpty && daily.first is Map
-          ? (daily.first as Map)['date']?.toString() : null;
+          ? (daily.first as Map)['date']?.toString()
+          : null;
     }
-    final cohortDates = compatibleRows.map(firstSavedDate).whereType<String>().toList()..sort();
+
+    final cohortDates =
+        compatibleRows.map(firstSavedDate).whereType<String>().toList()..sort();
     final cohortStart = cohortDates.isEmpty ? null : cohortDates.last;
-    final cohortRows = cohortStart == null ? const <ForecastSnapshotItem>[]
-        : compatibleRows.where((row) => firstSavedDate(row) == cohortStart).toList(growable: false);
+    final cohortRows = cohortStart == null
+        ? const <ForecastSnapshotItem>[]
+        : compatibleRows
+              .where((row) => firstSavedDate(row) == cohortStart)
+              .toList(growable: false);
     final points = selected == null
         ? const <ForecastDailyPoint>[]
         : savedPage == null
         ? _overviewSeries(selected, analyses, selectedWindow.days)
         : _snapshotDailyPageSeries(cohortRows, selectedWindow.days);
     final total = points.fold<double>(0, (sum, point) => sum + point.quantity);
-    if (_forecastOverviewTrace && ForecastingPerformanceDiagnostics.enabled && savedPage != null) {
-      final itemDetails = scopeRows.map((item) {
-        final summary = item.forecastSummary;
-        final daily = summary?['daily'];
-        final firstDate = daily is List && daily.isNotEmpty && daily.first is Map
-            ? (daily.first as Map)['date'] : null;
-        final lastDate = daily is List && daily.isNotEmpty && daily.last is Map
-            ? (daily.last as Map)['date'] : null;
-        return '${item.productId}:${item.status}:summary=${summary != null}:'
-            'daily=${daily is List ? daily.length : 0}:'
-            'first=$firstDate:last=$lastDate:'
-            'seven=${summary?['next_7_day_demand']}:'
-            'twenty_eight=${summary?['next_28_day_demand']}';
-      }).join(',');
+    final historicalActual = <ForecastDailyPoint>[];
+    if (historicalReadOnly && savedPage != null && cohortRows.isNotEmpty) {
+      for (final point in points) {
+        var sum = 0.0;
+        var complete = true;
+        for (final row in cohortRows) {
+          final observed = savedPage!.actualSalesByProduct[row.productId]
+              ?.where((a) => _businessDate(a.date) == _businessDate(point.date))
+              .firstOrNull;
+          if (observed == null) {
+            complete = false;
+            break;
+          }
+          sum += observed.quantity;
+        }
+        if (complete)
+          historicalActual.add(
+            ForecastDailyPoint(date: point.date, quantity: sum),
+          );
+      }
+    }
+    if (_forecastOverviewTrace &&
+        ForecastingPerformanceDiagnostics.enabled &&
+        savedPage != null) {
+      final itemDetails = scopeRows
+          .map((item) {
+            final summary = item.forecastSummary;
+            final daily = summary?['daily'];
+            final firstDate =
+                daily is List && daily.isNotEmpty && daily.first is Map
+                ? (daily.first as Map)['date']
+                : null;
+            final lastDate =
+                daily is List && daily.isNotEmpty && daily.last is Map
+                ? (daily.last as Map)['date']
+                : null;
+            return '${item.productId}:${item.status}:summary=${summary != null}:'
+                'daily=${daily is List ? daily.length : 0}:'
+                'first=$firstDate:last=$lastDate:'
+                'seven=${summary?['next_7_day_demand']}:'
+                'twenty_eight=${summary?['next_28_day_demand']}';
+          })
+          .join(',');
       ForecastingPerformanceDiagnostics.event(
         'snapshot.overview.aggregate',
         ForecastingPerformanceDiagnostics.newOperationId('overview-aggregate'),
         'model=$selectedModel page=${savedPage!.page} unit=${selected?.unit} '
-        'requested_scope=$selectedScopeKey selected_scope=${selected?.key} '
-        'scope_type=${selected?.kind.name} window=${selectedWindow.days} '
-        'page_ids=${savedPage!.items.map((item) => item.productId).join(',')} '
-        'scope_ids=${selected?.productIds.join(',')} '
-        'retained_ids=${usableRows.map((item) => item.productId).join(',')} '
-        'matching=[$itemDetails] points=${points.length} total=$total',
+            'requested_scope=$selectedScopeKey selected_scope=${selected?.key} '
+            'scope_type=${selected?.kind.name} window=${selectedWindow.days} '
+            'page_ids=${savedPage!.items.map((item) => item.productId).join(',')} '
+            'scope_ids=${selected?.productIds.join(',')} '
+            'retained_ids=${usableRows.map((item) => item.productId).join(',')} '
+            'matching=[$itemDetails] points=${points.length} total=$total',
       );
     }
     final selectedAnalyses = selected == null
@@ -6020,8 +9017,10 @@ class _StoreOutlookCard extends StatelessWidget {
         final cycle = monitoringCycles[productId];
         if (cycle == null ||
             cycle['inventory_unit']?.toString().trim().toLowerCase() !=
-                selected.unit.trim().toLowerCase()) continue;
-        final key = '${cycle['forecast_start_date']}|${cycle['forecast_end_date']}|${cycle['model_version']}';
+                selected.unit.trim().toLowerCase())
+          continue;
+        final key =
+            '${cycle['forecast_start_date']}|${cycle['forecast_end_date']}|${cycle['model_version']}';
         monitoringGroups.putIfAbsent(key, () => []).add(cycle);
       }
     }
@@ -6031,36 +9030,81 @@ class _StoreOutlookCard extends StatelessWidget {
         return count != 0 ? count : a.key.compareTo(b.key);
       });
     final monitored = monitoringCohorts.isEmpty
-        ? const <Map<String, dynamic>>[] : monitoringCohorts.first.value;
+        ? const <Map<String, dynamic>>[]
+        : monitoringCohorts.first.value;
     final monitoredForecastTotals = <DateTime, double>{};
     final monitoredActualTotals = <DateTime, double>{};
     final monitoredActualCounts = <DateTime, int>{};
     for (final cycle in monitored) {
       for (final point in _monitoringDailyPoints(cycle, 'points')) {
-        monitoredForecastTotals.update(point.date, (sum) => sum + point.quantity,
-          ifAbsent: () => point.quantity);
+        monitoredForecastTotals.update(
+          point.date,
+          (sum) => sum + point.quantity,
+          ifAbsent: () => point.quantity,
+        );
       }
       if (cycle['actual_sales_error'] != null) continue;
       for (final point in _monitoringDailyPoints(cycle, 'actual_sales')) {
-        monitoredActualTotals.update(point.date, (sum) => sum + point.quantity,
-          ifAbsent: () => point.quantity);
-        monitoredActualCounts.update(point.date, (count) => count + 1,
-          ifAbsent: () => 1);
+        monitoredActualTotals.update(
+          point.date,
+          (sum) => sum + point.quantity,
+          ifAbsent: () => point.quantity,
+        );
+        monitoredActualCounts.update(
+          point.date,
+          (count) => count + 1,
+          ifAbsent: () => 1,
+        );
       }
     }
-    final monitoredForecastDates = monitoredForecastTotals.keys.toList()..sort();
-    final monitoredActualDates = monitoredActualTotals.keys.where((date) =>
-        monitoredActualCounts[date] == monitored.length).toList()..sort();
-    final monitoredForecastPoints = [for (final date in monitoredForecastDates)
-      ForecastDailyPoint(date: date, quantity: monitoredForecastTotals[date]!)];
-    final monitoredActualPoints = [for (final date in monitoredActualDates)
-      ForecastDailyPoint(date: date, quantity: monitoredActualTotals[date]!)];
-    final includesSimulation = savedPage != null
-        ? scopeRows.any((row) =>
-            row.product['sku']?.toString().startsWith('SIM-') ?? false)
-        : selectedAnalyses.any((analysis) =>
-            analysis.synthetic ||
-            (analysis.product.sku?.startsWith('SIM-') ?? false));
+    final monitoredForecastDates = monitoredForecastTotals.keys.toList()
+      ..sort();
+    final monitoredActualDates =
+        monitoredActualTotals.keys
+            .where((date) => monitoredActualCounts[date] == monitored.length)
+            .toList()
+          ..sort();
+    final monitoredForecastPoints = [
+      for (final date in monitoredForecastDates)
+        ForecastDailyPoint(
+          date: date,
+          quantity: monitoredForecastTotals[date]!,
+        ),
+    ];
+    final monitoredActualPoints = [
+      for (final date in monitoredActualDates)
+        ForecastDailyPoint(date: date, quantity: monitoredActualTotals[date]!),
+    ];
+    final includesSimulation =
+        monitored.any(
+          (cycle) => cycle['actual_sales_classification'] == 'simulation',
+        ) ||
+        (savedPage != null
+            ? scopeRows.any(
+                (row) =>
+                    row.product['sku']?.toString().startsWith('SIM-') ?? false,
+              )
+            : selectedAnalyses.any(
+                (analysis) =>
+                    analysis.synthetic ||
+                    (analysis.product.sku?.startsWith('SIM-') ?? false),
+              ));
+    final monitoringModelLabel = monitored.isEmpty
+        ? ''
+        : _snapshotModelLabel(monitored.first['model_key']?.toString() ?? '');
+    final seasonalFallbackCount = monitored
+        .where(
+          (cycle) =>
+              cycle['model_key'] == 'seasonal_experimental' &&
+              cycle['effective_model_key'] == 'lightgbm',
+        )
+        .length;
+    final visibleModelLabel = seasonalFallbackCount == 0
+        ? monitoringModelLabel
+        : seasonalFallbackCount == monitored.length
+        ? '$monitoringModelLabel (LightGBM fallback)'
+        : '$monitoringModelLabel ($seasonalFallbackCount LightGBM fallback, '
+              '${monitored.length - seasonalFallbackCount} native)';
     return Container(
       padding: const EdgeInsets.all(24),
       decoration: BoxDecoration(
@@ -6090,7 +9134,14 @@ class _StoreOutlookCard extends StatelessWidget {
               if (constraints.maxWidth < 760) {
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [compactScope, const SizedBox(height: 12), SingleChildScrollView(scrollDirection: Axis.horizontal, child: horizon)],
+                  children: [
+                    compactScope,
+                    const SizedBox(height: 12),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: horizon,
+                    ),
+                  ],
                 );
               }
               return Row(
@@ -6115,7 +9166,9 @@ class _StoreOutlookCard extends StatelessWidget {
                     TextSpan(
                       children: [
                         TextSpan(
-                          text: selected == null || points.isEmpty ? '—' : _overviewQuantity(total, selected.unit),
+                          text: selected == null || points.isEmpty
+                              ? '—'
+                              : _overviewQuantity(total, selected.unit),
                           style: const TextStyle(
                             fontSize: 36,
                             fontWeight: FontWeight.w600,
@@ -6161,37 +9214,69 @@ class _StoreOutlookCard extends StatelessWidget {
           ),
           const SizedBox(height: 20),
           if (monitored.isNotEmpty) ...[
-            Text('Fixed monitoring period ${monitored.first['forecast_start_date']}–${monitored.first['forecast_end_date']} · '
-              '${_snapshotModelLabel(monitored.first['model_key']?.toString() ?? '')} '
+            Text(
+              '${monitored.first['cycle_status'] == 'completed' ? 'Historical monitoring period' : 'Fixed monitoring period'} ${monitored.first['forecast_start_date']}–${monitored.first['forecast_end_date']} · '
+              '$visibleModelLabel '
               'v${monitored.first['model_version']} · Day ${monitored.first['day_of_cycle']} of 28 · '
               '${monitored.first['days_remaining']} days remaining · '
-              '${monitored.first['cycle_status'] == 'completed' ? 'Completed · Awaiting New Forecast' : 'In Progress'} · '
+              '${monitored.first['cycle_status'] == 'completed' ? 'Completed · Historical evaluation' : 'In Progress'} · '
               '${monitored.length} of ${selected?.productIds.toSet().length ?? 0} '
               'scoped products. Only matching dates, model version, and ${selected?.unit ?? 'compatible'} units are combined.',
-              style: const TextStyle(fontSize: 11, color: _forecastMuted)),
+              style: const TextStyle(fontSize: 11, color: _forecastMuted),
+            ),
             const SizedBox(height: 8),
           ],
-          if (monitoringError != null) Text(monitoringError!,
-            style: const TextStyle(fontSize: 12, color: Colors.red)),
+          if (monitoringError != null)
+            Text(
+              monitoringError!,
+              style: const TextStyle(fontSize: 12, color: Colors.red),
+            ),
           if (monitored.any((cycle) => cycle['actual_sales_error'] != null))
-            const Text('Actual sales are unavailable for part of this cohort; no incomplete aggregate is plotted.',
-              style: TextStyle(fontSize: 12, color: Colors.orange)),
+            const Text(
+              'Actual sales are unavailable for part of this cohort; no incomplete aggregate is plotted.',
+              style: TextStyle(fontSize: 12, color: Colors.orange),
+            ),
           if (monitoringLoading && monitored.isEmpty)
             const Center(child: CircularProgressIndicator()),
           _OverviewForecastChart(
             key: const Key('forecast-primary-demand-chart'),
-            forecastPoints: historicalReadOnly ? points : monitoredForecastPoints,
-            actualPoints: historicalReadOnly ? const [] : monitoredActualPoints,
+            forecastPoints: historicalReadOnly
+                ? points
+                : monitoredForecastPoints,
+            actualPoints: historicalReadOnly
+                ? historicalActual
+                : monitoredActualPoints,
+            actualLabel: historicalReadOnly ? 'Recorded sales' : 'Actual sales',
             showMonitoringMetrics: true,
+            monitoringMetrics: _calculateMonitoringMetrics(
+              monitored,
+              monitored.isEmpty
+                  ? null
+                  : DateTime.tryParse(
+                      monitored.first['as_of_business_date']?.toString() ?? '',
+                    ),
+            ),
             unit: selected?.unit,
             includesSimulation: includesSimulation,
             onViewForecastAccuracy: onViewForecastAccuracy,
-            today: monitored.isEmpty ? null : DateTime.tryParse(
-              monitored.first['as_of_business_date']?.toString() ?? ''),
-            emptyMessage: historicalReadOnly ? 'No frozen forecast for this scope.' : selected == null
+            today: monitored.isEmpty
+                ? null
+                : DateTime.tryParse(
+                    monitored.first['as_of_business_date']?.toString() ?? '',
+                  ),
+            emptyMessage: historicalReadOnly
+                ? 'No frozen forecast for this scope.'
+                : selected == null
                 ? 'No compatible monitoring scope is available.'
                 : 'No matching saved 28-day monitoring cycle is available for this scope.',
           ),
+          if (monitored.any(
+            (cycle) => cycle['actual_sales_cache_note'] != null,
+          ))
+            const Text(
+              'Showing previously verified historical sales while a fresh read is unavailable.',
+              style: TextStyle(fontSize: 11, color: _forecastMuted),
+            ),
         ],
       ),
     );
@@ -6199,8 +9284,12 @@ class _StoreOutlookCard extends StatelessWidget {
 }
 
 class _SalesEvidenceCard extends StatefulWidget {
-  const _SalesEvidenceCard({required this.analyses, required this.products,
-    this.evidenceAvailable = true, this.savedCoverage});
+  const _SalesEvidenceCard({
+    required this.analyses,
+    required this.products,
+    this.evidenceAvailable = true,
+    this.savedCoverage,
+  });
 
   final Map<String, dynamic>? savedCoverage;
 
@@ -6219,35 +9308,58 @@ class _SalesEvidenceCardState extends State<_SalesEvidenceCard> {
   @override
   Widget build(BuildContext context) {
     final coverage = widget.savedCoverage;
-    if (coverage != null && coverage['available'] == true &&
-        const ['total', 'no_sales', 'limited', 'sufficient', 'not_evaluated']
-            .every((key) => coverage[key] is num)) {
+    if (coverage != null &&
+        coverage['available'] == true &&
+        const [
+          'total',
+          'no_sales',
+          'limited',
+          'sufficient',
+          'not_evaluated',
+        ].every((key) => coverage[key] is num)) {
       final unevaluated = (coverage['not_evaluated'] as num).toInt();
       final noSales = (coverage['no_sales'] as num).toInt();
       return Container(
         padding: const EdgeInsets.all(24),
-        decoration: BoxDecoration(color: Colors.white, border: Border.all(color: _forecastLine),
-          borderRadius: BorderRadius.circular(12)),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('Sales History Coverage', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-          const SizedBox(height: 8),
-          Text('$noSales no recorded sales · ${coverage['limited']} limited history · '
-            '${coverage['sufficient']} sufficient history · $unevaluated not evaluated',
-            style: const TextStyle(fontSize: 12, color: _forecastMuted)),
-          if (noSales == 0 && unevaluated == 0 && (coverage['total'] as num) > 0)
-            const Text('All products have recorded sales.'),
-          const SizedBox(height: 6),
-          const Text('Across the selected scope and frozen historical window, excluding today. Completed-sales evidence establishes no-sales counts; current saved metadata establishes model eligibility. Incomplete evidence remains not evaluated.',
-            style: TextStyle(fontSize: 11, color: _forecastMuted)),
-        ]),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          border: Border.all(color: _forecastLine),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Sales History Coverage',
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '$noSales no recorded sales · ${coverage['limited']} limited history · '
+              '${coverage['sufficient']} sufficient history · $unevaluated not evaluated',
+              style: const TextStyle(fontSize: 12, color: _forecastMuted),
+            ),
+            if (noSales == 0 &&
+                unevaluated == 0 &&
+                (coverage['total'] as num) > 0)
+              const Text('All products have recorded sales.'),
+            const SizedBox(height: 6),
+            const Text(
+              'Across the selected scope and frozen historical window, excluding today. Completed-sales evidence establishes no-sales counts; current saved metadata establishes model eligibility. Incomplete evidence remains not evaluated.',
+              style: TextStyle(fontSize: 11, color: _forecastMuted),
+            ),
+          ],
+        ),
       );
     }
     final productsById = {
       for (final product in widget.products) product.id: product,
     };
-    final scopedAnalyses = widget.analyses.where(
-      (analysis) => productsById.containsKey(analysis.product.productId),
-    ).toList(growable: false);
+    final scopedAnalyses = widget.analyses
+        .where(
+          (analysis) => productsById.containsKey(analysis.product.productId),
+        )
+        .toList(growable: false);
     final noRecordedSales =
         scopedAnalyses
             .where(
@@ -6270,18 +9382,23 @@ class _SalesEvidenceCardState extends State<_SalesEvidenceCard> {
           ..sort(
             (left, right) => left.product.name.compareTo(right.product.name),
           );
-    final sufficientHistory = scopedAnalyses.where(
-      (analysis) => !analysis.forecast.isColdStart,
-    ).length;
+    final sufficientHistory = scopedAnalyses
+        .where((analysis) => !analysis.forecast.isColdStart)
+        .length;
     final evaluatedIds = scopedAnalyses
         .map((analysis) => analysis.product.productId)
         .toSet();
     final unavailable = widget.products
         .where((product) => !evaluatedIds.contains(product.id))
         .length;
-    final completeScope = widget.evidenceAvailable && unavailable == 0 &&
-        widget.products.isNotEmpty && scopedAnalyses.every((analysis) =>
-            !analysis.synthetic && analysis.forecast.provenance == 'real');
+    final completeScope =
+        widget.evidenceAvailable &&
+        unavailable == 0 &&
+        widget.products.isNotEmpty &&
+        scopedAnalyses.every(
+          (analysis) =>
+              !analysis.synthetic && analysis.forecast.provenance == 'real',
+        );
     return Container(
       decoration: BoxDecoration(
         color: Colors.white,
@@ -6328,8 +9445,8 @@ class _SalesEvidenceCardState extends State<_SalesEvidenceCard> {
                           !completeScope
                               ? 'Sales history coverage is currently unavailable.'
                               : noRecordedSales.isEmpty
-                                  ? 'All products have recorded sales.'
-                                  : '${noRecordedSales.length} with no recorded sales in the selected scope.',
+                              ? 'All products have recorded sales.'
+                              : '${noRecordedSales.length} with no recorded sales in the selected scope.',
                           style: TextStyle(fontSize: 11, color: _forecastMuted),
                         ),
                       ],
@@ -6674,27 +9791,25 @@ class _OverviewScopeSelectorState extends State<_OverviewScopeSelector> {
               widget.onSelected?.call(scope.key);
             },
             child: Container(
-              color: selected ? _forecastBackground : Colors.transparent,
+              decoration: BoxDecoration(
+                color: selected ? _forecastAccentSoft : Colors.transparent,
+                borderRadius: BorderRadius.circular(8),
+              ),
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
               child: Row(
                 children: [
-                  SizedBox(
-                    width: 18,
-                    child: selected
-                        ? const Icon(
-                            LucideIcons.check,
-                            size: 16,
-                            color: _forecastAccent,
-                          )
-                        : null,
-                  ),
-                  const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       scope.label,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 13, color: _forecastInk),
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: selected
+                            ? FontWeight.w600
+                            : FontWeight.w400,
+                        color: selected ? _forecastAccentDark : _forecastInk,
+                      ),
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -6702,6 +9817,14 @@ class _OverviewScopeSelectorState extends State<_OverviewScopeSelector> {
                     scope.meta,
                     style: const TextStyle(fontSize: 11, color: _forecastFaint),
                   ),
+                  if (selected) ...[
+                    const SizedBox(width: 8),
+                    const Icon(
+                      LucideIcons.check,
+                      size: 16,
+                      color: _forecastAccentDark,
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -6865,7 +9988,7 @@ const _forecastMethodOptions = <_ForecastMethodOption>[
     name: 'Seasonal Experimental',
     tag: 'Experimental',
     description:
-        'Experimental model exploring seasonal behavior. Still being tested.',
+        'Experimental seasonal model. Shows LightGBM as the effective model when seasonal evidence is unavailable.',
   ),
 ];
 
@@ -6879,7 +10002,7 @@ class _ForecastMethodMenu extends StatelessWidget {
     this.triggerFontSize = 12,
     this.alignMenuEnd = false,
     this.footerText =
-        'Overview chart selection does not change provisional LightGBM Store Restock Priorities.',
+        'Chart selection does not change current LightGBM Store Restock Priorities.',
   });
 
   final String selectedModel;
@@ -6945,9 +10068,12 @@ class _ForecastMethodMenu extends StatelessWidget {
                             },
                             child: Container(
                               width: double.infinity,
-                              color: active
-                                  ? _forecastBackground
-                                  : Colors.transparent,
+                              decoration: BoxDecoration(
+                                color: active
+                                    ? _forecastAccentSoft
+                                    : Colors.transparent,
+                                borderRadius: BorderRadius.circular(8),
+                              ),
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 14,
                                 vertical: 10,
@@ -6955,17 +10081,6 @@ class _ForecastMethodMenu extends StatelessWidget {
                               child: Row(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  SizedBox(
-                                    width: 18,
-                                    child: active
-                                        ? const Icon(
-                                            LucideIcons.check,
-                                            size: 16,
-                                            color: _forecastAccent,
-                                          )
-                                        : null,
-                                  ),
-                                  const SizedBox(width: 8),
                                   Expanded(
                                     child: Column(
                                       crossAxisAlignment:
@@ -6979,10 +10094,12 @@ class _ForecastMethodMenu extends StatelessWidget {
                                           children: [
                                             Text(
                                               option.name,
-                                              style: const TextStyle(
+                                              style: TextStyle(
                                                 fontSize: 13,
                                                 fontWeight: FontWeight.w600,
-                                                color: _forecastInk,
+                                                color: active
+                                                    ? _forecastAccentDark
+                                                    : _forecastInk,
                                               ),
                                             ),
                                             if (option.tag != null)
@@ -7028,6 +10145,14 @@ class _ForecastMethodMenu extends StatelessWidget {
                                       ],
                                     ),
                                   ),
+                                  if (active) ...[
+                                    const SizedBox(width: 8),
+                                    const Icon(
+                                      LucideIcons.check,
+                                      size: 16,
+                                      color: _forecastAccentDark,
+                                    ),
+                                  ],
                                 ],
                               ),
                             ),
@@ -7053,17 +10178,18 @@ class _ForecastMethodMenu extends StatelessWidget {
           ),
         ),
       ],
-      builder: (context, controller, child) => TextButton(
+      builder: (context, controller, child) => OutlinedButton(
         key: triggerKey,
         onPressed: enabled
             ? () => controller.isOpen ? controller.close() : controller.open()
             : null,
-        style: TextButton.styleFrom(
+        style: OutlinedButton.styleFrom(
           foregroundColor: _forecastBody,
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
-          minimumSize: Size.zero,
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+          backgroundColor: Colors.white,
+          side: const BorderSide(color: _forecastLine),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          minimumSize: const Size(0, 40),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -7101,6 +10227,97 @@ class _ForecastMethodMenu extends StatelessWidget {
   }
 }
 
+class _MonitoringMetrics {
+  const _MonitoringMetrics({
+    required this.observedDays,
+    required this.complete,
+    this.dailyWape,
+    this.wape28,
+    this.bias,
+  });
+
+  final int observedDays;
+  final bool complete;
+  final double? dailyWape;
+  final double? wape28;
+  final double? bias;
+}
+
+_MonitoringMetrics _calculateMonitoringMetrics(
+  List<Map<String, dynamic>> cycles,
+  DateTime? asOf,
+) {
+  if (cycles.isEmpty || asOf == null) {
+    return const _MonitoringMetrics(observedDays: 0, complete: false);
+  }
+  final forecasts = <Map<DateTime, double>>[];
+  final actuals = <Map<DateTime, double>>[];
+  for (final cycle in cycles) {
+    if (cycle['actual_sales_error'] != null) {
+      return const _MonitoringMetrics(observedDays: 0, complete: false);
+    }
+    final forecast = _monitoringDailyPoints(cycle, 'points');
+    if (forecast.length != 28) {
+      return const _MonitoringMetrics(observedDays: 0, complete: false);
+    }
+    forecasts.add({
+      for (final point in forecast) _businessDate(point.date): point.quantity,
+    });
+    final observed = _monitoringDailyPoints(cycle, 'actual_sales');
+    final byDate = {
+      for (final point in observed) _businessDate(point.date): point.quantity,
+    };
+    if (observed.length != byDate.length) {
+      return const _MonitoringMetrics(observedDays: 0, complete: false);
+    }
+    actuals.add(byDate);
+  }
+  final dates = forecasts.first.keys.toList()..sort();
+  if (dates.length != 28 ||
+      forecasts.any(
+        (values) =>
+            values.length != 28 || dates.any((day) => !values.containsKey(day)),
+      )) {
+    return const _MonitoringMetrics(observedDays: 0, complete: false);
+  }
+  final today = _businessDate(asOf);
+  final observed = dates
+      .where(
+        (day) =>
+            day.isBefore(today) &&
+            actuals.every((values) => values.containsKey(day)),
+      )
+      .toList();
+  var sales = 0.0;
+  var dailyAbsoluteError = 0.0;
+  var signedError = 0.0;
+  var productTotalAbsoluteError = 0.0;
+  for (var index = 0; index < cycles.length; index++) {
+    var productForecast = 0.0;
+    var productActual = 0.0;
+    for (final day in observed) {
+      final predicted = forecasts[index][day]!;
+      final actual = actuals[index][day]!;
+      sales += actual;
+      dailyAbsoluteError += (predicted - actual).abs();
+      signedError += predicted - actual;
+      productForecast += predicted;
+      productActual += actual;
+    }
+    productTotalAbsoluteError += (productForecast - productActual).abs();
+  }
+  final complete = observed.length == 28;
+  return _MonitoringMetrics(
+    observedDays: observed.length,
+    complete: complete,
+    dailyWape: sales > 0 ? dailyAbsoluteError / sales * 100 : null,
+    wape28: complete && sales > 0
+        ? productTotalAbsoluteError / sales * 100
+        : null,
+    bias: sales > 0 ? signedError / sales * 100 : null,
+  );
+}
+
 class _OverviewForecastChart extends StatefulWidget {
   const _OverviewForecastChart({
     super.key,
@@ -7112,6 +10329,7 @@ class _OverviewForecastChart extends StatefulWidget {
     this.onViewForecastAccuracy,
     this.today,
     this.showMonitoringMetrics = false,
+    this.monitoringMetrics,
     this.completedBenchmark = false,
     this.actualLabel = 'Actual sales',
   });
@@ -7124,6 +10342,7 @@ class _OverviewForecastChart extends StatefulWidget {
   final VoidCallback? onViewForecastAccuracy;
   final DateTime? today;
   final bool showMonitoringMetrics;
+  final _MonitoringMetrics? monitoringMetrics;
   final bool completedBenchmark;
   final String actualLabel;
 
@@ -7131,8 +10350,12 @@ class _OverviewForecastChart extends StatefulWidget {
   State<_OverviewForecastChart> createState() => _OverviewForecastChartState();
 }
 
-DateTime _businessDate(DateTime value) => DateTime.utc(value.year, value.month, value.day);
-List<ForecastDailyPoint> _monitoringDailyPoints(Map<String, dynamic> item, String field) {
+DateTime _businessDate(DateTime value) =>
+    DateTime.utc(value.year, value.month, value.day);
+List<ForecastDailyPoint> _monitoringDailyPoints(
+  Map<String, dynamic> item,
+  String field,
+) {
   final raw = item[field];
   if (raw is! List) return const [];
   final points = <ForecastDailyPoint>[];
@@ -7140,12 +10363,32 @@ List<ForecastDailyPoint> _monitoringDailyPoints(Map<String, dynamic> item, Strin
     if (row is! Map) continue;
     final date = DateTime.tryParse(row['date']?.toString() ?? '');
     final quantity = double.tryParse(row['quantity']?.toString() ?? '');
-    if (date == null || quantity == null || !quantity.isFinite || quantity < 0) continue;
-    points.add(ForecastDailyPoint(date: _businessDate(date), quantity: quantity));
+    if (date == null || quantity == null || !quantity.isFinite || quantity < 0)
+      continue;
+    points.add(
+      ForecastDailyPoint(date: _businessDate(date), quantity: quantity),
+    );
   }
   return points;
 }
+
 DateTime _manilaToday() {
+  const origin = String.fromEnvironment('INVENTORY_SIMULATION_BUSINESS_DATE');
+  if (kDebugMode &&
+      kIsWeb &&
+      (origin == '2025-08-13' || origin == '2025-09-11') &&
+      const {
+        'http://127.0.0.1:8780',
+        'http://localhost:8780',
+        'http://127.0.0.1:8781',
+        'http://localhost:8781',
+      }.contains(Uri.base.origin) &&
+      dotenv.env['SUPABASE_URL']?.trim().replaceFirst(RegExp(r'/+$'), '') ==
+          'https://skhguhocqjdhtsplncri.supabase.co') {
+    return origin == '2025-08-13'
+        ? DateTime.utc(2025, 8, 14)
+        : DateTime.utc(2025, 9, 11);
+  }
   final manila = DateTime.now().toUtc().add(const Duration(hours: 8));
   return DateTime.utc(manila.year, manila.month, manila.day);
 }
@@ -7184,86 +10427,151 @@ class _OverviewForecastChartState extends State<_OverviewForecastChart> {
         ),
       );
     }
-    final actualByDate = {for (final point in actualPoints) _businessDate(point.date): point.quantity};
-    final forecastByDate = {for (final point in forecastPoints) _businessDate(point.date): point.quantity};
+    final actualByDate = {
+      for (final point in actualPoints)
+        _businessDate(point.date): point.quantity,
+    };
+    final forecastByDate = {
+      for (final point in forecastPoints)
+        _businessDate(point.date): point.quantity,
+    };
     final today = _businessDate(widget.today ?? _manilaToday());
-    var observedDays = 0;
-    var observedActual = 0.0;
-    var absoluteError = 0.0;
-    var signedForecastError = 0.0;
-    for (final entry in actualByDate.entries) {
-      final predictedDay = forecastByDate[entry.key];
-      if (predictedDay == null || !entry.key.isBefore(today)) continue;
-      observedDays++;
-      observedActual += entry.value;
-      absoluteError += (predictedDay - entry.value).abs();
-      signedForecastError += predictedDay - entry.value;
-    }
-    final cumulativeWape = observedDays == 0 || observedActual <= 0
-        ? null : absoluteError / observedActual * 100;
-    final cumulativeBias = observedDays == 0 || observedActual <= 0
-        ? null : signedForecastError / observedActual * 100;
-    final dates = {...actualByDate.keys, ...forecastByDate.keys}.toList()..sort();
+    final metrics =
+        widget.monitoringMetrics ??
+        const _MonitoringMetrics(observedDays: 0, complete: false);
+    String percentage(double? value, {bool signed = false}) => value == null
+        ? 'Unavailable'
+        : '${signed && value >= 0 ? '+' : ''}${value.toStringAsFixed(3)}%';
+    final dates = {...actualByDate.keys, ...forecastByDate.keys}.toList()
+      ..sort();
     final inspected = _inspectedDate;
     final actual = inspected == null ? null : actualByDate[inspected];
     final predicted = inspected == null ? null : forecastByDate[inspected];
-    final difference = actual == null || predicted == null ? null : actual - predicted;
-    final percent = difference == null || actual == null || actual == 0 ? null : difference.abs() / actual * 100;
-    final actualEnd = actualByDate.isEmpty ? null :
-        actualByDate.keys.reduce((a, b) => a.isAfter(b) ? a : b);
-    final forecastStart = forecastByDate.isEmpty ? null :
-        forecastByDate.keys.reduce((a, b) => a.isBefore(b) ? a : b);
-    final boundary = actualEnd != null && forecastStart != null && forecastStart.isAfter(actualEnd);
-    final hasTransition = actualEnd != null && forecastStart != null &&
+    final difference = actual == null || predicted == null
+        ? null
+        : actual - predicted;
+    final percent = difference == null || actual == null || actual == 0
+        ? null
+        : difference.abs() / actual * 100;
+    final actualEnd = actualByDate.isEmpty
+        ? null
+        : actualByDate.keys.reduce((a, b) => a.isAfter(b) ? a : b);
+    final forecastStart = forecastByDate.isEmpty
+        ? null
+        : forecastByDate.keys.reduce((a, b) => a.isBefore(b) ? a : b);
+    final boundary =
+        actualEnd != null &&
+        forecastStart != null &&
+        forecastStart.isAfter(actualEnd);
+    final hasTransition =
+        actualEnd != null &&
+        forecastStart != null &&
         forecastStart.difference(actualEnd).inDays == 1;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SizedBox(height: 252, child: LayoutBuilder(builder: (context, box) =>
-          MouseRegion(
-            onHover: (event) => _inspect(event.localPosition.dx, box.maxWidth, dates.first, dates.last),
-            onExit: (_) => setState(() => _inspectedDate = null),
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTapDown: (event) => _inspect(event.localPosition.dx, box.maxWidth, dates.first, dates.last),
-              onHorizontalDragUpdate: (event) => _inspect(event.localPosition.dx, box.maxWidth, dates.first, dates.last),
-              child: CustomPaint(
-                painter: _OverviewDemandChartPainter(actualPoints: actualPoints,
-                    forecastPoints: forecastPoints, inspectedDate: inspected,
-                    unit: unit, today: widget.today ?? _manilaToday(), actualLabel: widget.actualLabel),
-                size: const Size(double.infinity, 252),
+        SizedBox(
+          height: 252,
+          child: LayoutBuilder(
+            builder: (context, box) => MouseRegion(
+              onHover: (event) => _inspect(
+                event.localPosition.dx,
+                box.maxWidth,
+                dates.first,
+                dates.last,
+              ),
+              onExit: (_) => setState(() => _inspectedDate = null),
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTapDown: (event) => _inspect(
+                  event.localPosition.dx,
+                  box.maxWidth,
+                  dates.first,
+                  dates.last,
+                ),
+                onHorizontalDragUpdate: (event) => _inspect(
+                  event.localPosition.dx,
+                  box.maxWidth,
+                  dates.first,
+                  dates.last,
+                ),
+                child: CustomPaint(
+                  painter: _OverviewDemandChartPainter(
+                    actualPoints: actualPoints,
+                    forecastPoints: forecastPoints,
+                    inspectedDate: inspected,
+                    unit: unit,
+                    today: widget.today ?? _manilaToday(),
+                    actualLabel: widget.actualLabel,
+                  ),
+                  size: const Size(double.infinity, 252),
+                ),
               ),
             ),
           ),
-        )),
+        ),
         if (inspected != null)
-          Semantics(liveRegion: true, label:
-            '${_shortForecastDate(inspected)}. Observation ${actual == null ? 'unavailable' : inspected == today ? 'partial day' : 'completed day'}. ${widget.actualLabel} ${actual == null ? 'unavailable' : '$actual ${unit ?? ''}'}. Forecasted ${predicted == null ? 'unavailable' : '$predicted ${unit ?? ''}'}. Actual minus predicted ${difference == null ? 'unavailable' : '$difference ${unit ?? ''}'}. Daily percent error ${percent == null ? 'unavailable' : '$percent percent'}.',
-            child: const SizedBox.shrink()),
+          Semantics(
+            liveRegion: true,
+            label:
+                '${_shortForecastDate(inspected)}. Observation ${actual == null
+                    ? 'unavailable'
+                    : inspected == today
+                    ? 'partial day'
+                    : 'completed day'}. ${widget.actualLabel} ${actual == null ? 'unavailable' : '$actual ${unit ?? ''}'}. Forecasted ${predicted == null ? 'unavailable' : '$predicted ${unit ?? ''}'}. Actual minus predicted ${difference == null ? 'unavailable' : '$difference ${unit ?? ''}'}. Daily percent error ${percent == null ? 'unavailable' : '$percent percent'}.',
+            child: const SizedBox.shrink(),
+          ),
         if (boundary)
-          Padding(padding: const EdgeInsets.only(top: 6), child: Text(
-            'Recorded sales end before the saved future outlook begins. '
-            '${hasTransition ? 'The thin gray connector marks the transition only; it adds no sales or forecast values. ' : ''}'
-            'No date-aligned accuracy comparison is available yet.',
-            style: const TextStyle(fontSize: 11, color: _forecastMuted),
-          )),
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              'Recorded sales end before the saved future outlook begins. '
+              '${hasTransition ? 'The thin gray connector marks the transition only; it adds no sales or forecast values. ' : ''}'
+              'No date-aligned accuracy comparison is available yet.',
+              style: const TextStyle(fontSize: 11, color: _forecastMuted),
+            ),
+          ),
         if (!boundary && actualPoints.isNotEmpty && forecastPoints.isNotEmpty)
-          Padding(padding: const EdgeInsets.only(top: 6), child: Text(
-            widget.completedBenchmark ? 'Completed historical benchmark: forecast compared with held-out ${widget.actualLabel.toLowerCase()}.' : 'Recorded daily sales are observations, not a completed forecast accuracy evaluation.',
-            style: TextStyle(fontSize: 11, color: _forecastMuted),
-          )),
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              widget.completedBenchmark || metrics.complete
+                  ? 'Completed historical forecast compared with verified ${widget.actualLabel.toLowerCase()}.'
+                  : 'Recorded daily sales are observations; the evaluation is still provisional.',
+              style: TextStyle(fontSize: 11, color: _forecastMuted),
+            ),
+          ),
         if (widget.showMonitoringMetrics) ...[
           const SizedBox(height: 12),
-          Wrap(spacing: 10, runSpacing: 8, children: [
-            _MonitoringMetric(label: 'Observed days so far', value: '$observedDays'),
-            _MonitoringMetric(label: 'Cumulative WAPE so far',
-              value: cumulativeWape == null ? 'Unavailable' : '${cumulativeWape.toStringAsFixed(1)}%'),
-            _MonitoringMetric(label: 'Cumulative Bias so far',
-              value: cumulativeBias == null ? 'Unavailable' : '${_signedQuantity(cumulativeBias)}%'),
-          ]),
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            children: [
+              _MonitoringMetric(
+                label: 'Observed days',
+                value: '${metrics.observedDays}/28',
+              ),
+              _MonitoringMetric(
+                label: 'Daily WAPE',
+                value: percentage(metrics.dailyWape),
+              ),
+              _MonitoringMetric(
+                label: '28-day WAPE',
+                value: percentage(metrics.wape28),
+              ),
+              _MonitoringMetric(
+                label: 'Bias',
+                value: percentage(metrics.bias, signed: true),
+              ),
+            ],
+          ),
           const SizedBox(height: 5),
-          const Text('Completed observed days only. Bias uses Forecasted − Actual; both percentages need a positive completed-sales total. These provisional metrics do not replace the completed 28-day accuracy evaluation.',
-            style: TextStyle(fontSize: 11, color: _forecastMuted)),
+          Text(
+            metrics.complete
+                ? 'Completed 28-day evaluation. Daily WAPE pools daily errors; 28-day WAPE pools absolute product totals. Bias is Forecasted minus Actual. Percentages require positive verified sales.'
+                : 'Provisional: completed observed days contribute to Daily WAPE and Bias. 28-day WAPE awaits all 28 verified days; percentages require positive sales.',
+            style: const TextStyle(fontSize: 11, color: _forecastMuted),
+          ),
         ],
         const SizedBox(height: 10),
         Wrap(
@@ -7335,13 +10643,25 @@ class _MonitoringMetric extends StatelessWidget {
       border: Border.all(color: _forecastLine),
       borderRadius: BorderRadius.circular(8),
     ),
-    child: Column(crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min, children: [
-        Text(label, style: const TextStyle(fontSize: 11, color: _forecastMuted)),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(fontSize: 11, color: _forecastMuted),
+        ),
         const SizedBox(height: 3),
-        Text(value, style: const TextStyle(fontSize: 15,
-          fontWeight: FontWeight.w700, color: _forecastInk)),
-      ]),
+        Text(
+          value,
+          style: const TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w700,
+            color: _forecastInk,
+          ),
+        ),
+      ],
+    ),
   );
 }
 
@@ -7448,8 +10768,11 @@ class _OverviewDemandChartPainter extends CustomPainter {
     final firstDate = allDates.first;
     final lastDate = allDates.last;
     final span = max(1, lastDate.difference(firstDate).inDays);
-    double x(DateTime date) => left + (chartRight - left) *
-        _businessDate(date).difference(firstDate).inDays / span;
+    double x(DateTime date) =>
+        left +
+        (chartRight - left) *
+            _businessDate(date).difference(firstDate).inDays /
+            span;
     final quantities = <double>[
       ...actualPoints.map((point) => point.quantity),
       ...forecastPoints.map((point) => point.quantity),
@@ -7478,35 +10801,74 @@ class _OverviewDemandChartPainter extends CustomPainter {
       );
     }
 
-    final actualEnd = actualPoints.isEmpty ? null :
-        actualPoints.map((point) => _businessDate(point.date)).reduce((a, b) => a.isAfter(b) ? a : b);
-    final forecastStart = forecastPoints.isEmpty ? null :
-        forecastPoints.map((point) => _businessDate(point.date)).reduce((a, b) => a.isBefore(b) ? a : b);
-    if (actualEnd != null && forecastStart != null && forecastStart.isAfter(actualEnd)) {
-      final divider = Paint()..color = _forecastFaint..strokeWidth = 1;
+    final actualEnd = actualPoints.isEmpty
+        ? null
+        : actualPoints
+              .map((point) => _businessDate(point.date))
+              .reduce((a, b) => a.isAfter(b) ? a : b);
+    final forecastStart = forecastPoints.isEmpty
+        ? null
+        : forecastPoints
+              .map((point) => _businessDate(point.date))
+              .reduce((a, b) => a.isBefore(b) ? a : b);
+    if (actualEnd != null &&
+        forecastStart != null &&
+        forecastStart.isAfter(actualEnd)) {
+      final divider = Paint()
+        ..color = _forecastFaint
+        ..strokeWidth = 1;
       final boundaryX = x(forecastStart);
-      canvas.drawRect(Rect.fromLTRB(boundaryX, top, chartRight, top + chartHeight),
-          Paint()..color = _forecastAccent.withValues(alpha: .045));
+      canvas.drawRect(
+        Rect.fromLTRB(boundaryX, top, chartRight, top + chartHeight),
+        Paint()..color = _forecastAccent.withValues(alpha: .045),
+      );
       for (var offset = top; offset < top + chartHeight; offset += 6) {
-        canvas.drawLine(Offset(boundaryX, offset),
-            Offset(boundaryX, min(offset + 3, top + chartHeight)), divider);
+        canvas.drawLine(
+          Offset(boundaryX, offset),
+          Offset(boundaryX, min(offset + 3, top + chartHeight)),
+          divider,
+        );
       }
     }
-    if (today != null && !today!.isBefore(firstDate) && !today!.isAfter(lastDate)) {
+    if (today != null &&
+        !today!.isBefore(firstDate) &&
+        !today!.isAfter(lastDate)) {
       final todayX = x(today!);
-      canvas.drawLine(Offset(todayX, top), Offset(todayX, top + chartHeight),
-        Paint()..color = _forecastMuted.withValues(alpha: .4)..strokeWidth = 1);
+      canvas.drawLine(
+        Offset(todayX, top),
+        Offset(todayX, top + chartHeight),
+        Paint()
+          ..color = _forecastMuted.withValues(alpha: .4)
+          ..strokeWidth = 1,
+      );
       final label = TextPainter(
-        text: const TextSpan(text: 'Today',
-          style: TextStyle(fontSize: 10, color: _forecastMuted)),
-        textDirection: TextDirection.ltr)..layout();
-      label.paint(canvas, Offset((todayX + 3).clamp(0.0,
-        max(0.0, size.width - label.width)).toDouble(), top));
+        text: const TextSpan(
+          text: 'Today',
+          style: TextStyle(fontSize: 10, color: _forecastMuted),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      label.paint(
+        canvas,
+        Offset(
+          (todayX + 3)
+              .clamp(0.0, max(0.0, size.width - label.width))
+              .toDouble(),
+          top,
+        ),
+      );
     }
-    if (inspectedDate != null && !inspectedDate!.isBefore(firstDate) && !inspectedDate!.isAfter(lastDate)) {
+    if (inspectedDate != null &&
+        !inspectedDate!.isBefore(firstDate) &&
+        !inspectedDate!.isAfter(lastDate)) {
       final markerX = x(inspectedDate!);
-      canvas.drawLine(Offset(markerX, top), Offset(markerX, top + chartHeight),
-          Paint()..color = _forecastMuted.withValues(alpha: .55)..strokeWidth = 1);
+      canvas.drawLine(
+        Offset(markerX, top),
+        Offset(markerX, top + chartHeight),
+        Paint()
+          ..color = _forecastMuted.withValues(alpha: .55)
+          ..strokeWidth = 1,
+      );
     }
 
     Path linePath(List<ForecastDailyPoint> points) {
@@ -7517,7 +10879,10 @@ class _OverviewDemandChartPainter extends CustomPainter {
         final pointY = y(ordered[index].quantity);
         if (index == 0) {
           path.moveTo(pointX, pointY);
-        } else if (_businessDate(ordered[index].date).difference(_businessDate(ordered[index - 1].date)).inDays > 1) {
+        } else if (_businessDate(
+              ordered[index].date,
+            ).difference(_businessDate(ordered[index - 1].date)).inDays >
+            1) {
           path.moveTo(pointX, pointY);
         } else {
           path.lineTo(pointX, pointY);
@@ -7528,10 +10893,15 @@ class _OverviewDemandChartPainter extends CustomPainter {
 
     // Connect only consecutive business dates. This decoration never enters
     // either series or the tooltip lookup, and never bridges missing days.
-    if (actualEnd != null && forecastStart != null &&
+    if (actualEnd != null &&
+        forecastStart != null &&
         forecastStart.difference(actualEnd).inDays == 1) {
-      final lastActual = actualPoints.firstWhere((point) => _businessDate(point.date) == actualEnd);
-      final firstForecast = forecastPoints.firstWhere((point) => _businessDate(point.date) == forecastStart);
+      final lastActual = actualPoints.firstWhere(
+        (point) => _businessDate(point.date) == actualEnd,
+      );
+      final firstForecast = forecastPoints.firstWhere(
+        (point) => _businessDate(point.date) == forecastStart,
+      );
       canvas.drawLine(
         Offset(x(actualEnd), y(lastActual.quantity)),
         Offset(x(forecastStart), y(firstForecast.quantity)),
@@ -7553,8 +10923,11 @@ class _OverviewDemandChartPainter extends CustomPainter {
           ..strokeCap = StrokeCap.round,
       );
       for (final point in actualPoints) {
-        canvas.drawCircle(Offset(x(point.date), y(point.quantity)), 3,
-          Paint()..color = Colors.black);
+        canvas.drawCircle(
+          Offset(x(point.date), y(point.quantity)),
+          3,
+          Paint()..color = Colors.black,
+        );
       }
     }
 
@@ -7590,92 +10963,183 @@ class _OverviewDemandChartPainter extends CustomPainter {
         TextAlign.right => x - painter.width,
         _ => x - painter.width / 2,
       };
-      painter.paint(canvas, Offset(
-        dx.clamp(0.0, max(0.0, size.width - painter.width)).toDouble(),
-        size.height - painter.height,
-      ));
+      painter.paint(
+        canvas,
+        Offset(
+          dx.clamp(0.0, max(0.0, size.width - painter.width)).toDouble(),
+          size.height - painter.height,
+        ),
+      );
     }
 
     drawDate(_shortForecastDate(firstDate), left, TextAlign.left);
-    if (forecastStart != null && actualEnd != null && forecastStart.isAfter(actualEnd)) {
-      drawDate('Forecast starts ${_shortForecastDate(forecastStart)}', x(forecastStart), TextAlign.center);
+    if (forecastStart != null &&
+        actualEnd != null &&
+        forecastStart.isAfter(actualEnd)) {
+      drawDate(
+        'Forecast starts ${_shortForecastDate(forecastStart)}',
+        x(forecastStart),
+        TextAlign.center,
+      );
     }
     drawDate(_shortForecastDate(lastDate), chartRight, TextAlign.right);
-    if (inspectedDate != null && !inspectedDate!.isBefore(firstDate) && !inspectedDate!.isAfter(lastDate)) {
-      final actual = actualPoints.where((p) => _businessDate(p.date) == inspectedDate).firstOrNull;
-      final predicted = forecastPoints.where((p) => _businessDate(p.date) == inspectedDate).firstOrNull;
-      for (final entry in [(actual, Colors.black), (predicted, _forecastAccent)]) {
+    if (inspectedDate != null &&
+        !inspectedDate!.isBefore(firstDate) &&
+        !inspectedDate!.isAfter(lastDate)) {
+      final actual = actualPoints
+          .where((p) => _businessDate(p.date) == inspectedDate)
+          .firstOrNull;
+      final predicted = forecastPoints
+          .where((p) => _businessDate(p.date) == inspectedDate)
+          .firstOrNull;
+      for (final entry in [
+        (actual, Colors.black),
+        (predicted, _forecastAccent),
+      ]) {
         if (entry.$1 != null) {
-          canvas.drawCircle(Offset(x(inspectedDate!), y(entry.$1!.quantity)), 4,
-              Paint()..color = entry.$2);
+          canvas.drawCircle(
+            Offset(x(inspectedDate!), y(entry.$1!.quantity)),
+            4,
+            Paint()..color = entry.$2,
+          );
         }
       }
-      final delta = actual == null || predicted == null ? null : actual.quantity - predicted.quantity;
-      final percent = delta == null || actual == null || actual.quantity == 0 ? null : delta.abs() / actual.quantity * 100;
+      final delta = actual == null || predicted == null
+          ? null
+          : actual.quantity - predicted.quantity;
+      final percent = delta == null || actual == null || actual.quantity == 0
+          ? null
+          : delta.abs() / actual.quantity * 100;
       String value(ForecastDailyPoint? p) => p == null
-          ? 'Unavailable' : '${_quantity(p.quantity)} ${unit ?? ''}'.trim();
-      final status = actual == null ? 'Unavailable' :
-          _businessDate(inspectedDate!) == _businessDate(today ?? _manilaToday())
-              ? 'Partial Day' : 'Completed Day';
+          ? 'Unavailable'
+          : '${_quantity(p.quantity)} ${unit ?? ''}'.trim();
+      final status = actual == null
+          ? 'Unavailable'
+          : _businessDate(inspectedDate!) ==
+                _businessDate(today ?? _manilaToday())
+          ? 'Partial Day'
+          : 'Completed Day';
       final width = min(292.0, max(1.0, size.width - 20));
       const padding = 12.0;
       final contentWidth = max(1.0, width - padding * 2);
       final title = TextPainter(
-        text: TextSpan(text: '${_shortForecastDate(inspectedDate!)} ${inspectedDate!.year}',
-          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700,
-            color: _forecastInk)), textDirection: TextDirection.ltr,
+        text: TextSpan(
+          text: '${_shortForecastDate(inspectedDate!)} ${inspectedDate!.year}',
+          style: const TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w700,
+            color: _forecastInk,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
       )..layout(maxWidth: contentWidth);
       final statusText = TextPainter(
-        text: TextSpan(text: status, style: TextStyle(fontSize: 11,
-          fontWeight: FontWeight.w600,
-          color: status == 'Partial Day' ? _forecastAccent : _forecastMuted)),
+        text: TextSpan(
+          text: status,
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+            color: status == 'Partial Day' ? _forecastAccent : _forecastMuted,
+          ),
+        ),
         textDirection: TextDirection.ltr,
       )..layout(maxWidth: contentWidth);
       final rows = <(String, String, bool)>[
         (actualLabel, value(actual), false),
         ('Forecasted', value(predicted), false),
-        ('Difference', delta == null ? 'Unavailable' :
-          '${delta > 0 ? '+' : ''}${_quantity(delta)} ${unit ?? ''}'.trim(), true),
-        ('Percent error', percent == null ? 'Unavailable' : '${_quantity(percent)}%', false),
+        (
+          'Difference',
+          delta == null
+              ? 'Unavailable'
+              : '${delta > 0 ? '+' : ''}${_quantity(delta)} ${unit ?? ''}'
+                    .trim(),
+          true,
+        ),
+        (
+          'Percent error',
+          percent == null ? 'Unavailable' : '${_quantity(percent)}%',
+          false,
+        ),
       ];
       final labelWidth = max(1.0, contentWidth * .47);
       final valueWidth = max(1.0, contentWidth - labelWidth);
       final rowPainters = <(TextPainter, TextPainter)>[];
       var rowsHeight = 0.0;
       for (final row in rows) {
-        final name = TextPainter(text: TextSpan(text: row.$1,
-          style: TextStyle(fontSize: 11.5, color: row.$3 ? _forecastInk : _forecastMuted,
-            fontWeight: row.$3 ? FontWeight.w700 : FontWeight.w500)),
-          textDirection: TextDirection.ltr)..layout(maxWidth: labelWidth);
-        final amount = TextPainter(text: TextSpan(text: row.$2,
-          style: TextStyle(fontSize: row.$3 ? 13 : 12, color: _forecastInk,
-            fontWeight: row.$3 ? FontWeight.w700 : FontWeight.w600)),
-          textDirection: TextDirection.ltr, textAlign: TextAlign.right)
-          ..layout(maxWidth: valueWidth);
+        final name = TextPainter(
+          text: TextSpan(
+            text: row.$1,
+            style: TextStyle(
+              fontSize: 11.5,
+              color: row.$3 ? _forecastInk : _forecastMuted,
+              fontWeight: row.$3 ? FontWeight.w700 : FontWeight.w500,
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout(maxWidth: labelWidth);
+        final amount = TextPainter(
+          text: TextSpan(
+            text: row.$2,
+            style: TextStyle(
+              fontSize: row.$3 ? 13 : 12,
+              color: _forecastInk,
+              fontWeight: row.$3 ? FontWeight.w700 : FontWeight.w600,
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+          textAlign: TextAlign.right,
+        )..layout(maxWidth: valueWidth);
         rowPainters.add((name, amount));
         rowsHeight += max(name.height, amount.height) + 7;
       }
-      final height = padding * 2 + title.height + 3 + statusText.height + 12 + rowsHeight;
+      final height =
+          padding * 2 + title.height + 3 + statusText.height + 12 + rowsHeight;
       final markerX = x(inspectedDate!);
-      final dx = (markerX + 12 + width <= size.width ? markerX + 12 : markerX - width - 12)
-          .clamp(0.0, max(0.0, size.width - width)).toDouble();
+      final dx =
+          (markerX + 12 + width <= size.width
+                  ? markerX + 12
+                  : markerX - width - 12)
+              .clamp(0.0, max(0.0, size.width - width))
+              .toDouble();
       final dy = (y(predicted?.quantity ?? actual?.quantity ?? 0) - height - 8)
-          .clamp(0.0, max(0.0, size.height - height)).toDouble();
-      final rect = RRect.fromRectAndRadius(Rect.fromLTWH(dx, dy, width, height), const Radius.circular(8));
-      canvas.drawShadow(Path()..addRRect(rect), Colors.black.withValues(alpha: .15), 6, false);
+          .clamp(0.0, max(0.0, size.height - height))
+          .toDouble();
+      final rect = RRect.fromRectAndRadius(
+        Rect.fromLTWH(dx, dy, width, height),
+        const Radius.circular(8),
+      );
+      canvas.drawShadow(
+        Path()..addRRect(rect),
+        Colors.black.withValues(alpha: .15),
+        6,
+        false,
+      );
       canvas.drawRRect(rect, Paint()..color = Colors.white);
-      canvas.drawRRect(rect, Paint()..color = _forecastLine..style = PaintingStyle.stroke);
+      canvas.drawRRect(
+        rect,
+        Paint()
+          ..color = _forecastLine
+          ..style = PaintingStyle.stroke,
+      );
       var rowY = dy + padding;
       title.paint(canvas, Offset(dx + padding, rowY));
       rowY += title.height + 3;
       statusText.paint(canvas, Offset(dx + padding, rowY));
       rowY += statusText.height + 7;
-      canvas.drawLine(Offset(dx + padding, rowY), Offset(dx + width - padding, rowY),
-        Paint()..color = _forecastLine..strokeWidth = 1);
+      canvas.drawLine(
+        Offset(dx + padding, rowY),
+        Offset(dx + width - padding, rowY),
+        Paint()
+          ..color = _forecastLine
+          ..strokeWidth = 1,
+      );
       rowY += 5;
       for (final pair in rowPainters) {
         pair.$1.paint(canvas, Offset(dx + padding, rowY));
-        pair.$2.paint(canvas, Offset(dx + width - padding - pair.$2.width, rowY));
+        pair.$2.paint(
+          canvas,
+          Offset(dx + width - padding - pair.$2.width, rowY),
+        );
         rowY += max(pair.$1.height, pair.$2.height) + 7;
       }
     }
@@ -7686,7 +11150,8 @@ class _OverviewDemandChartPainter extends CustomPainter {
       oldDelegate.actualPoints != actualPoints ||
       oldDelegate.forecastPoints != forecastPoints ||
       oldDelegate.inspectedDate != inspectedDate ||
-      oldDelegate.today != today || oldDelegate.actualLabel != actualLabel;
+      oldDelegate.today != today ||
+      oldDelegate.actualLabel != actualLabel;
 }
 
 String _shortForecastDate(DateTime date) {
@@ -7818,7 +11283,8 @@ class _ProductForecastChartState extends State<_ProductForecastChart> {
   @override
   Widget build(BuildContext context) {
     final actualByDate = {
-      for (final point in widget.actualPoints) _businessDate(point.date): point.quantity,
+      for (final point in widget.actualPoints)
+        _businessDate(point.date): point.quantity,
     };
     if (widget.points.isEmpty) {
       return Container(
@@ -7941,10 +11407,16 @@ class _ProductForecastChartState extends State<_ProductForecastChart> {
                                 ),
                                 const SizedBox(height: 3),
                                 Text(
-                                  actualByDate[_businessDate(widget.points[hover].date)] == null
+                                  actualByDate[_businessDate(
+                                            widget.points[hover].date,
+                                          )] ==
+                                          null
                                       ? 'Actual sales: unavailable'
                                       : 'Actual sales${_businessDate(widget.points[hover].date) == _manilaToday() ? ' (today, partial)' : ' (completed day)'}: ${_quantity(actualByDate[_businessDate(widget.points[hover].date)])} ${widget.unit}',
-                                  style: const TextStyle(fontSize: 12, color: Colors.black),
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: Colors.black,
+                                  ),
                                 ),
                               ],
                             ),
@@ -7978,7 +11450,8 @@ class _ProductForecastChartState extends State<_ProductForecastChart> {
                   color: Colors.black,
                   label: widget.actualPoints.isEmpty
                       ? (widget.actualSalesError == null
-                          ? 'No actual observations yet' : 'Actual sales unavailable')
+                            ? 'No actual observations yet'
+                            : 'Actual sales unavailable')
                       : 'Recorded actual sales',
                 ),
               ],
@@ -8025,7 +11498,11 @@ class _ProductForecastChartState extends State<_ProductForecastChart> {
         Text(
           widget.actualSalesError ??
               'Actual markers show recorded sales only. Today is partial; missing dates are unavailable, not zero. Daily observations do not establish 28-day forecast accuracy.',
-          style: const TextStyle(fontSize: 11, color: _forecastFaint, height: 1.35),
+          style: const TextStyle(
+            fontSize: 11,
+            color: _forecastFaint,
+            height: 1.35,
+          ),
         ),
       ],
     );
@@ -8120,7 +11597,9 @@ class _ProductForecastChartPainter extends CustomPainter {
       (value, point) => max(value, point.quantity),
     );
     final actualMaximum = actualPoints.fold<double>(
-      maximum, (value, point) => max(value, point.quantity));
+      maximum,
+      (value, point) => max(value, point.quantity),
+    );
     final step = _forecastNiceStep(actualMaximum / 4);
     final yMaximum = max(step, (actualMaximum / step).ceil() * step);
     final innerWidth = max(1.0, size.width - _left - _right);
@@ -8238,7 +11717,8 @@ class _ProductForecastChartPainter extends CustomPainter {
     }
 
     final actualByDate = {
-      for (final point in actualPoints) _businessDate(point.date): point.quantity,
+      for (final point in actualPoints)
+        _businessDate(point.date): point.quantity,
     };
     final actualPaint = Paint()
       ..color = Colors.black
@@ -8251,7 +11731,11 @@ class _ProductForecastChartPainter extends CustomPainter {
       if (index > 0) {
         final previous = actualByDate[_businessDate(points[index - 1].date)];
         if (previous != null) {
-          canvas.drawLine(Offset(xFor(index - 1), yFor(previous)), center, actualPaint);
+          canvas.drawLine(
+            Offset(xFor(index - 1), yFor(previous)),
+            center,
+            actualPaint,
+          );
         }
       }
       canvas.drawCircle(center, 3.5, Paint()..color = Colors.white);
@@ -8286,7 +11770,8 @@ class _ProductForecastChartPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _ProductForecastChartPainter oldDelegate) =>
-      oldDelegate.points != points || oldDelegate.actualPoints != actualPoints ||
+      oldDelegate.points != points ||
+      oldDelegate.actualPoints != actualPoints ||
       oldDelegate.hoverIndex != hoverIndex;
 }
 
@@ -8628,7 +12113,6 @@ class _CategoryDemandRow extends StatelessWidget {
   );
 }
 
-
 // ---------------------------------------------------------------------------
 // FORECAST_OVERVIEW_DEMO_START - HARDCODED UI / SCREENSHOT PROTOTYPE ONLY
 // Source of values below: illustrative design fixtures, NOT Supabase, stored
@@ -8651,23 +12135,33 @@ class _DemoRestockPrioritiesCard extends StatelessWidget {
   // HARDCODED FIXTURES — NOT LIVE RESTOCK RECOMMENDATIONS.
   static const _items = <_DemoRestockPriority>[
     _DemoRestockPriority(
-      'Adjustable Wrench', 'Hand Tools', 'Restock Suggested',
+      'Adjustable Wrench',
+      'Hand Tools',
+      'Restock Suggested',
       'Check replenishment quantity against current stock.',
     ),
     _DemoRestockPriority(
-      'Padlock 40 mm', 'Security Hardware', 'Review Replenishment',
+      'Padlock 40 mm',
+      'Security Hardware',
+      'Review Replenishment',
       'Confirm supplier lead time and safety stock.',
     ),
     _DemoRestockPriority(
-      'Tile Adhesive', 'Tile Installation', 'Approaching Suggested Stock Level',
+      'Tile Adhesive',
+      'Tile Installation',
+      'Approaching Suggested Stock Level',
       'Inventory is nearing a planning threshold.',
     ),
     _DemoRestockPriority(
-      'Hand Drill', 'Hand Tools', 'Monitor Stock Level',
+      'Hand Drill',
+      'Hand Tools',
+      'Monitor Stock Level',
       'Continue monitoring; no urgent action established.',
     ),
     _DemoRestockPriority(
-      'Cement 40 kg', 'Masonry Materials', 'Recommendation Unavailable',
+      'Cement 40 kg',
+      'Masonry Materials',
+      'Recommendation Unavailable',
       'Review product history and replenishment limitations.',
     ),
   ];
@@ -8693,8 +12187,11 @@ class _DemoRestockPrioritiesCard extends StatelessWidget {
             children: [
               const Text(
                 'Restock priorities',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600,
-                    color: _forecastInk),
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  color: _forecastInk,
+                ),
               ),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -8702,9 +12199,14 @@ class _DemoRestockPrioritiesCard extends StatelessWidget {
                   color: _forecastAccentSoft,
                   borderRadius: BorderRadius.circular(5),
                 ),
-                child: const Text('DEMO DATA',
-                  style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700,
-                      color: _forecastAccentDark)),
+                child: const Text(
+                  'DEMO DATA',
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                    color: _forecastAccentDark,
+                  ),
+                ),
               ),
             ],
           ),
@@ -8727,17 +12229,46 @@ class _DemoRestockPrioritiesCard extends StatelessWidget {
                   const ColoredBox(
                     color: _forecastBackground,
                     child: Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                      child: Row(children: [
-                        Expanded(flex: 3, child: Text('PRODUCT',
-                            style: TextStyle(fontSize: 10, color: _forecastMuted))),
-                        SizedBox(width: 8),
-                        Expanded(flex: 4, child: Text('STATUS / DESCRIPTION',
-                            style: TextStyle(fontSize: 10, color: _forecastMuted))),
-                        SizedBox(width: 90, child: Text('ACTION',
-                            textAlign: TextAlign.right,
-                            style: TextStyle(fontSize: 10, color: _forecastMuted))),
-                      ]),
+                      padding: EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 10,
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            flex: 3,
+                            child: Text(
+                              'PRODUCT',
+                              style: TextStyle(
+                                fontSize: 10,
+                                color: _forecastMuted,
+                              ),
+                            ),
+                          ),
+                          SizedBox(width: 8),
+                          Expanded(
+                            flex: 4,
+                            child: Text(
+                              'STATUS / DESCRIPTION',
+                              style: TextStyle(
+                                fontSize: 10,
+                                color: _forecastMuted,
+                              ),
+                            ),
+                          ),
+                          SizedBox(
+                            width: 90,
+                            child: Text(
+                              'ACTION',
+                              textAlign: TextAlign.right,
+                              style: TextStyle(
+                                fontSize: 10,
+                                color: _forecastMuted,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 for (final item in _items)
@@ -8769,11 +12300,22 @@ class _DemoPriorityRow extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(item.name, maxLines: 2, overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600,
-              color: _forecastInk)),
-        Text(item.category, maxLines: 1, overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: 10, color: _forecastMuted)),
+        Text(
+          item.name,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: _forecastInk,
+          ),
+        ),
+        Text(
+          item.category,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 10, color: _forecastMuted),
+        ),
       ],
     );
     final status = Column(
@@ -8784,24 +12326,31 @@ class _DemoPriorityRow extends StatelessWidget {
           label: item.status,
           definition: _restockStatusDefinitions[item.status] ?? item.note,
         ),
-        Text(item.note, maxLines: compact ? 3 : 2,
+        Text(
+          item.note,
+          maxLines: compact ? 3 : 2,
           overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: 10, color: _forecastMuted)),
+          style: const TextStyle(fontSize: 10, color: _forecastMuted),
+        ),
       ],
     );
     final action = TextButton(
       onPressed: () => ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text(
-          'Demo data only. No live restock recommendation is attached to this row.',
-        )),
+        const SnackBar(
+          content: Text(
+            'Demo data only. No live restock recommendation is attached to this row.',
+          ),
+        ),
       ),
       style: TextButton.styleFrom(
         foregroundColor: _forecastAccentDark,
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
         minimumSize: const Size(0, 32),
       ),
-      child: const Text('View details',
-        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600)),
+      child: const Text(
+        'View details',
+        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+      ),
     );
 
     return Container(
@@ -8850,54 +12399,92 @@ class _DemoSalesHistoryCoverageCard extends StatelessWidget {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(children: [
-          const Expanded(
-            child: Text('Sales History Coverage',
-              maxLines: 1, overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600,
-                  color: _forecastInk)),
-          ),
-          const _ForecastDefinition(
-            label: 'Coverage definitions',
-            iconOnly: true,
-            definition: 'This card is a prototype. The final implementation '
-                'will evaluate all store products independent of selected '
-                'forecast model or product scope, using verified completed-sales '
-                'history and explicit not-evaluated states.',
-          ),
-          IconButton(
-            onPressed: null,
-            tooltip: 'Demo card: refresh unavailable',
-            icon: const Icon(LucideIcons.refreshCw,
-                size: 16, color: _forecastFaint),
-            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-            padding: EdgeInsets.zero,
-          ),
-        ]),
+        Row(
+          children: [
+            const Expanded(
+              child: Text(
+                'Sales History Coverage',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: _forecastInk,
+                ),
+              ),
+            ),
+            const _ForecastDefinition(
+              label: 'Coverage definitions',
+              iconOnly: true,
+              definition:
+                  'This card is a prototype. The final implementation '
+                  'will evaluate all store products independent of selected '
+                  'forecast model or product scope, using verified completed-sales '
+                  'history and explicit not-evaluated states.',
+            ),
+            IconButton(
+              onPressed: null,
+              tooltip: 'Demo card: refresh unavailable',
+              icon: const Icon(
+                LucideIcons.refreshCw,
+                size: 16,
+                color: _forecastFaint,
+              ),
+              constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+              padding: EdgeInsets.zero,
+            ),
+          ],
+        ),
         const SizedBox(height: 3),
-        const Text('Store-wide · independent of selected model',
-          style: TextStyle(fontSize: 11, color: _forecastMuted)),
+        const Text(
+          'Store-wide · independent of selected model',
+          style: TextStyle(fontSize: 11, color: _forecastMuted),
+        ),
         const SizedBox(height: 10),
-        const Text('42 products assessed (illustrative)',
-          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600,
-              color: _forecastInk)),
+        const Text(
+          '42 products assessed (illustrative)',
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+            color: _forecastInk,
+          ),
+        ),
         const SizedBox(height: 10),
-        const _DemoCoverageBullet(count: '7', label: 'No recorded sales',
-            color: Color(0xFFB45309)),
-        const _DemoCoverageBullet(count: '14', label: 'Limited sales history',
-            color: Color(0xFFB45309)),
-        const _DemoCoverageBullet(count: '18', label: 'Sufficient sales history',
-            color: Color(0xFF15803D)),
-        const _DemoCoverageBullet(count: '3', label: 'Not evaluated',
-            color: _forecastMuted),
+        const _DemoCoverageBullet(
+          count: '7',
+          label: 'No recorded sales',
+          color: Color(0xFFB45309),
+        ),
+        const _DemoCoverageBullet(
+          count: '14',
+          label: 'Limited sales history',
+          color: Color(0xFFB45309),
+        ),
+        const _DemoCoverageBullet(
+          count: '18',
+          label: 'Sufficient sales history',
+          color: Color(0xFF15803D),
+        ),
+        const _DemoCoverageBullet(
+          count: '3',
+          label: 'Not evaluated',
+          color: _forecastMuted,
+        ),
         const SizedBox(height: 10),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-          decoration: BoxDecoration(color: _forecastAccentSoft,
-              borderRadius: BorderRadius.circular(5)),
-          child: const Text('DEMO DATA · not connected to sales history',
-            style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600,
-                color: _forecastAccentDark)),
+          decoration: BoxDecoration(
+            color: _forecastAccentSoft,
+            borderRadius: BorderRadius.circular(5),
+          ),
+          child: const Text(
+            'DEMO DATA · not connected to sales history',
+            style: TextStyle(
+              fontSize: 10,
+              fontWeight: FontWeight.w600,
+              color: _forecastAccentDark,
+            ),
+          ),
         ),
       ],
     ),
@@ -8906,7 +12493,9 @@ class _DemoSalesHistoryCoverageCard extends StatelessWidget {
 
 class _DemoCoverageBullet extends StatelessWidget {
   const _DemoCoverageBullet({
-    required this.count, required this.label, required this.color,
+    required this.count,
+    required this.label,
+    required this.color,
   });
   final String count;
   final String label;
@@ -8915,14 +12504,26 @@ class _DemoCoverageBullet extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 4),
-    child: Row(children: [
-      Icon(LucideIcons.circle, size: 7, color: color),
-      const SizedBox(width: 9),
-      Expanded(child: Text(label,
-        style: const TextStyle(fontSize: 12, color: _forecastBody))),
-      Text(count, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700,
-          color: color)),
-    ]),
+    child: Row(
+      children: [
+        Icon(LucideIcons.circle, size: 7, color: color),
+        const SizedBox(width: 9),
+        Expanded(
+          child: Text(
+            label,
+            style: const TextStyle(fontSize: 12, color: _forecastBody),
+          ),
+        ),
+        Text(
+          count,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+            color: color,
+          ),
+        ),
+      ],
+    ),
   );
 }
 // FORECAST_OVERVIEW_DEMO_END
@@ -8956,98 +12557,190 @@ class _PlanningPriorityCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     // The API returns one globally ranked page from the authorized store.
-    final actionable = priorities.where((priority) =>
-        priority.status == 'recommend_order' ||
-        priority.status == 'needs_review').toList(growable: false);
+    final actionable = priorities
+        .where(
+          (priority) =>
+              priority.status == 'recommend_order' ||
+              priority.status == 'needs_review',
+        )
+        .toList(growable: false);
     final visible = actionable.take(5).toList(growable: false);
     final actionCount = restockPage?.totalCount ?? actionable.length;
-    return LayoutBuilder(builder: (context, constraints) {
-      final compact = constraints.maxWidth < 440;
-      return Container(
-      decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border.all(color: _forecastLine),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Padding(
-            padding: EdgeInsets.fromLTRB(24, 18, 18, 13),
-            child: Text('Store Restock Priorities',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600,
-                  color: _forecastInk)),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxWidth < 440;
+        return Container(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            border: Border.all(color: _forecastLine),
+            borderRadius: BorderRadius.circular(12),
           ),
-          if (loading && restockPage == null)
-            const Padding(padding: EdgeInsets.fromLTRB(24, 0, 24, 12),
-              child: Text('Loading store-wide recommendations…',
-                style: TextStyle(fontSize: 11, color: _forecastMuted))),
-          if (restockPage case final page?)
-            Padding(padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
-              child: Text('${historicalReadOnly ? 'Historical preliminary shortfalls (LightGBM selection, Mean28 fallback) · Entire frozen scope' : 'Provisional LightGBM Restock Guidance · $scopeLabel'} · ${page.totalProducts} products evaluated · ${page.totalCount} ${historicalReadOnly ? 'need review' : 'need action'}'
-                  '${page.missingCount > 0 ? ' · ${page.missingCount} missing' : ''}'
-                  '${page.staleCount > 0 ? ' · ${page.staleCount} stale' : ''}'
-                  '${page.unavailableCount > 0 ? ' · ${page.unavailableCount} unavailable' : ''}',
-                style: const TextStyle(fontSize: 11, color: _forecastMuted))),
-          if (error != null)
-            Padding(padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
-              child: Text(error!, style: const TextStyle(fontSize: 11, color: Colors.red))),
-          if (actionable.isEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 4, 24, 24),
-              child: Text(
-                unavailable
-                    ? (historicalReadOnly ? 'Historical recommendations unavailable.' : 'Store-wide recommendations are unavailable. Refresh to check again.')
-                    : (historicalReadOnly ? 'No preliminary shortfalls among eligible historical products.' : 'No actionable recommendations among current available forecasts.'),
-                style: const TextStyle(color: _forecastMuted),
-              ),
-            )
-          else ...[
-            if (!compact) const ColoredBox(
-              color: _forecastBackground,
-              child: Padding(
-                padding: EdgeInsets.symmetric(horizontal: 16, vertical: 9),
-                child: Row(children: [
-                  Expanded(flex: 3, child: Text('PRODUCT',
-                    style: TextStyle(fontSize: 11, color: _forecastMuted))),
-                  Expanded(flex: 4, child: Text('STATUS',
-                    style: TextStyle(fontSize: 11, color: _forecastMuted))),
-                  SizedBox(width: 94, child: Text('ACTION',
-                    textAlign: TextAlign.right,
-                    style: TextStyle(fontSize: 11, color: _forecastMuted))),
-                ]),
-              ),
-            ),
-            for (final priority in visible)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: _RestockPriorityRow(
-                  priority: priority,
-                  onOpen: onSelectProduct == null
-                      ? null : () => onSelectProduct!(priority.productId),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Padding(
+                padding: EdgeInsets.fromLTRB(24, 18, 18, 13),
+                child: Text(
+                  'Store Restock Priorities',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: _forecastInk,
+                  ),
                 ),
               ),
-          ],
-          if (restockPage != null)
-            Padding(padding: const EdgeInsets.fromLTRB(18, 5, 18, 10),
-              child: Align(alignment: Alignment.centerLeft,
-                child: Wrap(spacing: 8, runSpacing: 2, children: [TextButton(
-                  key: const Key('forecast-restock-show-all'),
-                  onPressed: loading ? null : onShowAll,
-                  style: TextButton.styleFrom(
-                    foregroundColor: _forecastAccentDark,
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5)),
-                  child: Text('Show all ($actionCount)',
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                ), if (!historicalReadOnly) TextButton(onPressed: loading ? null : onShowGuide,
-                  style: TextButton.styleFrom(foregroundColor: _forecastAccentDark,
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5)),
-                  child: const Text('Restocking Guide', style: TextStyle(
-                    fontSize: 12, fontWeight: FontWeight.w600)))]))),
-        ],
-      ),
-      );
-    });
+              if (loading && restockPage == null)
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(24, 0, 24, 12),
+                  child: Text(
+                    'Loading store-wide recommendations…',
+                    style: TextStyle(fontSize: 11, color: _forecastMuted),
+                  ),
+                ),
+              if (restockPage case final page?)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
+                  child: Text(
+                    '${historicalReadOnly ? 'Historical preliminary shortfalls (LightGBM selection, Mean28 fallback) · Entire frozen scope' : 'Current LightGBM Restock Guidance · $scopeLabel'} · ${page.totalProducts} products evaluated · ${page.totalCount} ${historicalReadOnly ? 'need review' : 'need action'}'
+                    '${page.missingCount > 0 ? ' · ${page.missingCount} missing' : ''}'
+                    '${page.staleCount > 0 ? ' · ${page.staleCount} stale' : ''}'
+                    '${page.unavailableCount > 0 ? ' · ${page.unavailableCount} unavailable' : ''}',
+                    style: const TextStyle(fontSize: 11, color: _forecastMuted),
+                  ),
+                ),
+              if (error != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
+                  child: Text(
+                    error!,
+                    style: const TextStyle(fontSize: 11, color: Colors.red),
+                  ),
+                ),
+              if (actionable.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 4, 24, 24),
+                  child: Text(
+                    unavailable
+                        ? (historicalReadOnly
+                              ? 'Historical recommendations unavailable.'
+                              : 'Store-wide recommendations are unavailable. Refresh to check again.')
+                        : (historicalReadOnly
+                              ? 'No preliminary shortfalls among eligible historical products.'
+                              : 'No actionable recommendations among current available forecasts.'),
+                    style: const TextStyle(color: _forecastMuted),
+                  ),
+                )
+              else ...[
+                if (!compact)
+                  const ColoredBox(
+                    color: _forecastBackground,
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 9,
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            flex: 3,
+                            child: Text(
+                              'PRODUCT',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: _forecastMuted,
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            flex: 4,
+                            child: Text(
+                              'STATUS',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: _forecastMuted,
+                              ),
+                            ),
+                          ),
+                          SizedBox(
+                            width: 94,
+                            child: Text(
+                              'ACTION',
+                              textAlign: TextAlign.right,
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: _forecastMuted,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                for (final priority in visible)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: _RestockPriorityRow(
+                      priority: priority,
+                      onOpen: onSelectProduct == null
+                          ? null
+                          : () => onSelectProduct!(priority.productId),
+                    ),
+                  ),
+              ],
+              if (restockPage != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 5, 18, 10),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 2,
+                      children: [
+                        TextButton(
+                          key: const Key('forecast-restock-show-all'),
+                          onPressed: loading ? null : onShowAll,
+                          style: TextButton.styleFrom(
+                            foregroundColor: _forecastAccentDark,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 5,
+                            ),
+                          ),
+                          child: Text(
+                            'Show all ($actionCount)',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        if (!historicalReadOnly)
+                          TextButton(
+                            onPressed: loading ? null : onShowGuide,
+                            style: TextButton.styleFrom(
+                              foregroundColor: _forecastAccentDark,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 5,
+                              ),
+                            ),
+                            child: const Text(
+                              'Restocking Guide',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
   }
 }
 
@@ -9060,23 +12753,43 @@ class _UnavailableRestockRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
-    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(item.sku.isEmpty ? item.productName
-          : '${item.productName} - ${item.sku}',
-        style: const TextStyle(fontSize: 12,
-          fontWeight: FontWeight.w600, color: _forecastInk)),
-      const SizedBox(height: 3),
-      Text(item.reason, style: const TextStyle(fontSize: 11,
-        color: _forecastMuted)),
-      if (onOpen != null) Align(alignment: Alignment.centerRight,
-        child: TextButton(onPressed: onOpen, child: const Text('View details'))),
-    ]),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          item.sku.isEmpty
+              ? item.productName
+              : '${item.productName} - ${item.sku}',
+          style: const TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: _forecastInk,
+          ),
+        ),
+        const SizedBox(height: 3),
+        Text(
+          item.reason,
+          style: const TextStyle(fontSize: 11, color: _forecastMuted),
+        ),
+        if (onOpen != null)
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: onOpen,
+              child: const Text('View details'),
+            ),
+          ),
+      ],
+    ),
   );
 }
 
 class _RestockPriorityRow extends StatelessWidget {
-  const _RestockPriorityRow({required this.priority, required this.onOpen,
-    this.showSku = false});
+  const _RestockPriorityRow({
+    required this.priority,
+    required this.onOpen,
+    this.showSku = false,
+  });
 
   final ReplenishmentPriority priority;
   final VoidCallback? onOpen;
@@ -9085,19 +12798,35 @@ class _RestockPriorityRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final statusLabel = priority.status == 'recommend_order'
-        ? 'Restock Suggested' : 'Review Replenishment';
+        ? 'Restock Suggested'
+        : 'Review Replenishment';
     final definition = _restockStatusDefinitions[statusLabel]!;
-    final product = Column(crossAxisAlignment: CrossAxisAlignment.start,
+    final product = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(priority.productName, maxLines: 2, overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600,
-            color: _forecastInk)),
+        Text(
+          priority.productName,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+            color: _forecastInk,
+          ),
+        ),
         if (showSku && priority.sku.isNotEmpty)
-          Text(priority.sku, maxLines: 1, overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 11, color: _forecastMuted)),
-      ]);
-    final status = _ForecastDefinition(label: statusLabel,
-      definition: definition);
+          Text(
+            priority.sku,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 11, color: _forecastMuted),
+          ),
+      ],
+    );
+    final status = _ForecastDefinition(
+      label: statusLabel,
+      definition: definition,
+    );
     final action = TextButton(
       onPressed: onOpen,
       style: TextButton.styleFrom(
@@ -9105,45 +12834,72 @@ class _RestockPriorityRow extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
         minimumSize: const Size(0, 34),
       ),
-      child: const Text('View details', maxLines: 2,
-        textAlign: TextAlign.right, style: TextStyle(fontSize: 11)),
+      child: const Text(
+        'View details',
+        maxLines: 2,
+        textAlign: TextAlign.right,
+        style: TextStyle(fontSize: 11),
+      ),
     );
-    return LayoutBuilder(builder: (context, constraints) {
-      final compact = constraints.maxWidth < 410;
-      return Container(
-        constraints: const BoxConstraints(minHeight: 58),
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        decoration: const BoxDecoration(
-          border: Border(bottom: BorderSide(color: _forecastHairline)),
-        ),
-        child: compact
-          ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              product,
-              const SizedBox(height: 5),
-              status,
-              Align(alignment: Alignment.centerRight, child: action),
-            ])
-          : Row(children: [
-              Expanded(flex: 3, child: product),
-              const SizedBox(width: 8),
-              Expanded(flex: 4, child: Align(alignment: Alignment.centerLeft,
-                child: status)),
-              const SizedBox(width: 4),
-              SizedBox(width: 94, child: Align(alignment: Alignment.centerRight,
-                child: action)),
-            ]),
-      );
-    });
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxWidth < 410;
+        return Container(
+          constraints: const BoxConstraints(minHeight: 58),
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          decoration: const BoxDecoration(
+            border: Border(bottom: BorderSide(color: _forecastHairline)),
+          ),
+          child: compact
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    product,
+                    const SizedBox(height: 5),
+                    status,
+                    Align(alignment: Alignment.centerRight, child: action),
+                  ],
+                )
+              : Row(
+                  children: [
+                    Expanded(flex: 3, child: product),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      flex: 4,
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: status,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    SizedBox(
+                      width: 94,
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: action,
+                      ),
+                    ),
+                  ],
+                ),
+        );
+      },
+    );
   }
 }
 
 const _restockStatusDefinitions = <String, String>{
-  'Restock Suggested': 'The existing restocking logic indicates that additional inventory may be needed based on available stock, forecast demand, and replenishment settings.',
-  'Review Replenishment': 'This product requires administrative review of its replenishment condition. Additional stock is not necessarily required.',
-  'Approaching Suggested Stock Level': 'Current inventory is nearing an established replenishment threshold. Review the product\'s stock and forecast details.',
-  'Monitor Stock Level': 'Continue monitoring this product\'s inventory. An immediate restocking recommendation has not been established.',
-  'Review Recommendation': 'Review the preliminary restock recommendation and its supporting forecast before taking action.',
-  'Recommendation Unavailable': 'A reliable recommendation is currently unavailable. Open Product Forecast to review the available information and limitations.',
+  'Restock Suggested':
+      'The existing restocking logic indicates that additional inventory may be needed based on available stock, forecast demand, and replenishment settings.',
+  'Review Replenishment':
+      'This product requires administrative review of its replenishment condition. Additional stock is not necessarily required.',
+  'Approaching Suggested Stock Level':
+      'Current inventory is nearing an established replenishment threshold. Review the product\'s stock and forecast details.',
+  'Monitor Stock Level':
+      'Continue monitoring this product\'s inventory. An immediate restocking recommendation has not been established.',
+  'Review Recommendation':
+      'Review the preliminary restock recommendation and its supporting forecast before taking action.',
+  'Recommendation Unavailable':
+      'A reliable recommendation is currently unavailable. Open Product Forecast to review the available information and limitations.',
 };
 
 class _ForecastDefinition extends StatefulWidget {
@@ -9208,10 +12964,12 @@ class _ForecastDefinitionState extends State<_ForecastDefinition> {
       surfaceTintColor: WidgetStatePropertyAll(Colors.transparent),
       elevation: WidgetStatePropertyAll(8),
       padding: WidgetStatePropertyAll(EdgeInsets.zero),
-      shape: WidgetStatePropertyAll(RoundedRectangleBorder(
-        borderRadius: BorderRadius.all(Radius.circular(8)),
-        side: BorderSide(color: _forecastLine),
-      )),
+      shape: WidgetStatePropertyAll(
+        RoundedRectangleBorder(
+          borderRadius: BorderRadius.all(Radius.circular(8)),
+          side: BorderSide(color: _forecastLine),
+        ),
+      ),
     ),
     menuChildren: [
       ConstrainedBox(
@@ -9220,39 +12978,67 @@ class _ForecastDefinitionState extends State<_ForecastDefinition> {
         ),
         child: Padding(
           padding: const EdgeInsets.all(14),
-          child: Text(widget.definition, softWrap: true,
-            style: const TextStyle(fontSize: 12, height: 1.4,
-                color: _forecastBody)),
+          child: Text(
+            widget.definition,
+            softWrap: true,
+            style: const TextStyle(
+              fontSize: 12,
+              height: 1.4,
+              color: _forecastBody,
+            ),
+          ),
         ),
       ),
     ],
     builder: (context, controller, child) => Semantics(
       button: true,
-      label: widget.iconOnly ? widget.label : '${widget.label}. Show definition',
+      label: widget.iconOnly
+          ? widget.label
+          : '${widget.label}. Show definition',
       hint: widget.definition,
       child: MouseRegion(
         onEnter: (_) => _show(),
         onExit: (_) => _dismiss(),
         child: InkWell(
           onTap: () => _controller.isOpen ? _dismiss() : _show(),
-          onFocusChange: (hasFocus) { if (!hasFocus) _dismiss(); },
+          onFocusChange: (hasFocus) {
+            if (!hasFocus) _dismiss();
+          },
           borderRadius: BorderRadius.circular(4),
           child: widget.iconOnly
               ? widget.headerControl
-                  ? const SizedBox(width: 48, height: 48,
-                      child: Center(child: Icon(LucideIcons.info, size: 18,
-                        color: _forecastAccent)))
-                  : const Padding(
-                  padding: EdgeInsets.all(3),
-                  child: Icon(LucideIcons.info, size: 17,
-                    color: _forecastAccent),
-                )
+                    ? const SizedBox(
+                        width: 48,
+                        height: 48,
+                        child: Center(
+                          child: Icon(
+                            LucideIcons.info,
+                            size: 18,
+                            color: _forecastAccent,
+                          ),
+                        ),
+                      )
+                    : const Padding(
+                        padding: EdgeInsets.all(3),
+                        child: Icon(
+                          LucideIcons.info,
+                          size: 17,
+                          color: _forecastAccent,
+                        ),
+                      )
               : Padding(
                   padding: const EdgeInsets.symmetric(vertical: 3),
-                  child: Text(widget.label, maxLines: 3, overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 12, color: _forecastBody,
+                  child: Text(
+                    widget.label,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: _forecastBody,
                       decoration: TextDecoration.underline,
-                      decorationStyle: TextDecorationStyle.dotted)),
+                      decorationStyle: TextDecorationStyle.dotted,
+                    ),
+                  ),
                 ),
         ),
       ),
@@ -9303,7 +13089,8 @@ class ForecastAnalysisPanel extends StatelessWidget {
     this.error,
     this.stale = false,
     this.emptyTitle = 'Select a product',
-    this.emptyMessage = 'Choose a product and model to view its saved forecast.',
+    this.emptyMessage =
+        'Choose a product and model to view its saved forecast.',
     this.onRetry,
     this.onManualEstimate,
     this.forecastControls,
@@ -9394,13 +13181,15 @@ class ForecastAnalysisPanel extends StatelessWidget {
           ),
         LayoutBuilder(
           builder: (context, constraints) {
-            final forecast = monitoringChart ?? _ForecastCard(
-              analysis: value,
-              controls: forecastControls,
-              selectedWindow: selectedWindow,
-              onWindowChanged: onWindowChanged,
-              onViewForecastAccuracy: onViewForecastAccuracy,
-            );
+            final forecast =
+                monitoringChart ??
+                _ForecastCard(
+                  analysis: value,
+                  controls: forecastControls,
+                  selectedWindow: selectedWindow,
+                  onWindowChanged: onWindowChanged,
+                  onViewForecastAccuracy: onViewForecastAccuracy,
+                );
             final recommendation = _RecommendationCard(
               analysis: value,
               comparisonAction: restockDecisionSupport,
@@ -9468,7 +13257,8 @@ class _ForecastCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _ProductPeriodStrip(
-            showFrozenEstimates: analysis.dataAdapter == 'frozen_receipt_evaluation',
+            showFrozenEstimates:
+                analysis.dataAdapter == 'frozen_receipt_evaluation',
             forecast: forecast,
             selectedWindow: selectedWindow,
             onWindowChanged: onWindowChanged,
@@ -9531,9 +13321,16 @@ class _ForecastCard extends StatelessWidget {
                   forecastPoints: forecast.daily
                       .take(chartDays)
                       .toList(growable: false),
-                  actualPoints: analysis.actualSales.where((actual) =>
-                      forecast.daily.take(chartDays).any((predicted) =>
-                          _businessDate(predicted.date) == _businessDate(actual.date)))
+                  actualPoints: analysis.actualSales
+                      .where(
+                        (actual) => forecast.daily
+                            .take(chartDays)
+                            .any(
+                              (predicted) =>
+                                  _businessDate(predicted.date) ==
+                                  _businessDate(actual.date),
+                            ),
+                      )
                       .toList(growable: false),
                   unit: forecast.unit,
                   includesSimulation:
@@ -9544,8 +13341,11 @@ class _ForecastCard extends StatelessWidget {
                       ? 'No reliable daily forecast is available for this product.'
                       : 'No forecast points were returned.',
                 ),
-                if (analysis.actualSalesError != null) Text(analysis.actualSalesError!,
-                  style: const TextStyle(fontSize: 12, color: Colors.red)),
+                if (analysis.actualSalesError != null)
+                  Text(
+                    analysis.actualSalesError!,
+                    style: const TextStyle(fontSize: 12, color: Colors.red),
+                  ),
               ],
             ),
           ),
@@ -9590,7 +13390,9 @@ class _ProductPeriodStrip extends StatelessWidget {
                 : firstPoint == null
                 ? 'Next forecast day'
                 : _forecastDateLabel(firstPoint.date),
-            quantity: forecast.isColdStart && !showFrozenEstimates ? null : forecast.quantityForDays(1),
+            quantity: forecast.isColdStart && !showFrozenEstimates
+                ? null
+                : forecast.quantityForDays(1),
             unit: forecast.unit,
             note: forecast.isColdStart && !showFrozenEstimates
                 ? 'Demand unknown'
@@ -9602,7 +13404,9 @@ class _ProductPeriodStrip extends StatelessWidget {
             width: width,
             compact: compact,
             label: 'Short-term (7 days)',
-            quantity: forecast.isColdStart && !showFrozenEstimates ? null : forecast.quantityForDays(7),
+            quantity: forecast.isColdStart && !showFrozenEstimates
+                ? null
+                : forecast.quantityForDays(7),
             unit: forecast.unit,
             selected: selectedWindow == ForecastWindow.next7Days,
             onTap: onWindowChanged == null
@@ -9748,7 +13552,12 @@ class _ForecastTechnicalDetails extends StatelessWidget {
           ),
           _Metric('Forecast provenance code', forecast.provenance),
           _Metric('Generated', _timestamp(forecast.generatedAt)),
-          _Metric(analysis.dataAdapter == 'frozen_receipt_evaluation' ? 'Historical cutoff' : 'Source data as of', _timestamp(forecast.sourceDataAsOf)),
+          _Metric(
+            analysis.dataAdapter == 'frozen_receipt_evaluation'
+                ? 'Historical cutoff'
+                : 'Source data as of',
+            _timestamp(forecast.sourceDataAsOf),
+          ),
           if (forecast.isExperimental && forecast.seasonalContext != null) ...[
             const Divider(height: 28),
             const Align(
@@ -9779,7 +13588,7 @@ class _ForecastTechnicalDetails extends StatelessWidget {
             Text(
               forecast.experimentalFallbackReason == null
                   ? 'Seasonal calendar features influence this experimental forecast only. No fixed demand multiplier is applied.'
-                  : 'The experimental model was not used: ${_readable(forecast.experimentalFallbackReason!)}. The API safely returned the existing forecasting model.',
+                  : 'Effective model: ${_snapshotModelLabel(forecast.model)} fallback. ${_forecastWarningMessage(forecast.experimentalFallbackReason!)}',
               style: const TextStyle(color: _forecastMuted, fontSize: 12),
             ),
             const SizedBox(height: 6),
@@ -9817,36 +13626,58 @@ class _RecommendationCard extends StatelessWidget {
       'seasonal_experimental' => 'Seasonal Experimental',
       _ => selectedModel,
     };
-    final selectedEvidenceMissing = selected == null && selectedModel != 'lightgbm';
+    final selectedEvidenceMissing =
+        selected == null && selectedModel != 'lightgbm';
     final preliminary = selected ?? reference;
     final producerLabel = selectedEvidenceMissing
         ? 'unavailable'
         : '${preliminary.forecastModel} v${preliminary.forecastVersion}';
-    final provisional = !selectedEvidenceMissing &&
+    final provisional =
+        !selectedEvidenceMissing &&
         preliminary.reliability == PreliminaryReliability.provisional;
-    final unavailable = selectedEvidenceMissing ||
+    final unavailable =
+        selectedEvidenceMissing ||
         preliminary.reliability == PreliminaryReliability.unavailable;
-    final suggestion = unavailable ? null : preliminary.suggestedRestockQuantity;
-    final predicted = selectedEvidenceMissing ? null : preliminary.predictedDemand;
+    final suggestion = unavailable
+        ? null
+        : preliminary.suggestedRestockQuantity;
+    final predicted = selectedEvidenceMissing
+        ? null
+        : preliminary.predictedDemand;
     final saleable = preliminary.availableInventory;
-    final referenceUsable = reference.reliability != PreliminaryReliability.unavailable;
+    final referenceUsable =
+        reference.reliability != PreliminaryReliability.unavailable;
     final selectedDemand = selected?.predictedDemand;
     final referenceDemand = reference.predictedDemand;
-    final comparable = selectedModel != 'lightgbm' &&
-        analysis.preliminaryComparisonEligible && selected != null &&
+    final comparable =
+        selectedModel != 'lightgbm' &&
+        analysis.preliminaryComparisonEligible &&
+        selected != null &&
         selected.reliability == PreliminaryReliability.normal &&
         reference.reliability == PreliminaryReliability.normal &&
         selected.planningHorizonDays == 28 &&
         reference.planningHorizonDays == 28 &&
-        selected.inventoryUnit.toLowerCase() == reference.inventoryUnit.toLowerCase() &&
-        selectedDemand != null && selectedDemand.isFinite && selectedDemand >= 0 &&
-        referenceDemand != null && referenceDemand.isFinite && referenceDemand >= 0;
+        selected.inventoryUnit.toLowerCase() ==
+            reference.inventoryUnit.toLowerCase() &&
+        selectedDemand != null &&
+        selectedDemand.isFinite &&
+        selectedDemand >= 0 &&
+        referenceDemand != null &&
+        referenceDemand.isFinite &&
+        referenceDemand >= 0;
     final demandDifference = comparable
-        ? (selectedDemand! - referenceDemand!).abs() : 0.0;
-    final largerDemand = comparable ? max(selectedDemand!, referenceDemand!) : 0.0;
-    final disagreement = largerDemand > 0 ? demandDifference / largerDemand : 0.0;
-    final strongDisagreement = comparable && demandDifference >= 5 && disagreement >= .50;
-    final standardDisagreement = comparable && demandDifference >= 2 && disagreement >= .30;
+        ? (selectedDemand! - referenceDemand!).abs()
+        : 0.0;
+    final largerDemand = comparable
+        ? max(selectedDemand!, referenceDemand!)
+        : 0.0;
+    final disagreement = largerDemand > 0
+        ? demandDifference / largerDemand
+        : 0.0;
+    final strongDisagreement =
+        comparable && demandDifference >= 5 && disagreement >= .50;
+    final standardDisagreement =
+        comparable && demandDifference >= 2 && disagreement >= .30;
     final daily = predicted == null || predicted <= 0
         ? null
         : predicted / preliminary.planningHorizonDays;
@@ -9882,7 +13713,9 @@ class _RecommendationCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  provisional ? 'Provisional estimate' : 'Preliminary suggested restock',
+                  provisional
+                      ? 'Provisional estimate'
+                      : 'Preliminary suggested restock',
                   style: const TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w600,
@@ -9890,8 +13723,10 @@ class _RecommendationCard extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 3),
-                Text('Selected model: $modelLabel',
-                  style: const TextStyle(fontSize: 12, color: _forecastMuted)),
+                Text(
+                  'Selected model: $modelLabel',
+                  style: const TextStyle(fontSize: 12, color: _forecastMuted),
+                ),
                 const SizedBox(height: 6),
                 if (suggestion == null)
                   const Text(
@@ -9907,9 +13742,7 @@ class _RecommendationCard extends StatelessWidget {
                     TextSpan(
                       children: [
                         TextSpan(
-                          text: _quantity(
-                            suggestion!,
-                          ),
+                          text: _quantity(suggestion!),
                           style: const TextStyle(
                             fontSize: 48,
                             fontWeight: FontWeight.w600,
@@ -9943,9 +13776,10 @@ class _RecommendationCard extends StatelessWidget {
                 Text(
                   suggestion == null
                       ? (selectedEvidenceMissing
-                          ? 'A matching selected-model preliminary estimate is unavailable. Refresh after the forecasting API is updated.'
-                          : preliminary.limitations.isNotEmpty ? preliminary.limitations.join(' ')
-                          : 'A valid supporting forecast and saleable inventory are required.')
+                            ? 'A matching selected-model preliminary estimate is unavailable. Refresh after the forecasting API is updated.'
+                            : preliminary.limitations.isNotEmpty
+                            ? preliminary.limitations.join(' ')
+                            : 'A valid supporting forecast and saleable inventory are required.')
                       : suggestion! > 0
                       ? 'About ${_withUnit(predicted, preliminary.inventoryUnit)} are expected over ${preliminary.planningHorizonDays} days. ${historical ? 'Reconstructed stock at cutoff' : 'Current saleable stock'} is ${_withUnit(saleable, preliminary.inventoryUnit)}.'
                       : '${historical ? 'Reconstructed stock' : 'Current saleable stock'} should cover the expected ${preliminary.planningHorizonDays}-day demand.',
@@ -9968,21 +13802,33 @@ class _RecommendationCard extends StatelessWidget {
               'Needs administrator review. '
               '${preliminary.reliabilityCode == 'provisional' ? 'This quantity is based on limited sales history.' : 'Supporting forecast reliability is not confirmed by this server.'}'
               '${analysis.forecast.isColdStart ? ' This is a separate supporting estimate; the selected forecast remains unavailable or limited.' : ''}',
-              style: const TextStyle(fontSize: 13, height: 1.45, color: _forecastBody),
+              style: const TextStyle(
+                fontSize: 13,
+                height: 1.45,
+                color: _forecastBody,
+              ),
             ),
           ],
           if (strongDisagreement || standardDisagreement) ...[
             const SizedBox(height: 10),
-            _Notice(color: Colors.orange, icon: LucideIcons.triangleAlert,
+            _Notice(
+              color: Colors.orange,
+              icon: LucideIcons.triangleAlert,
               text: strongDisagreement
-                ? 'Large model disagreement. These models predict significantly different demand. Review both estimates before restocking.'
-                : 'The selected model and LightGBM predict different demand. Review both estimates before restocking.'),
+                  ? 'Large model disagreement. These models predict significantly different demand. Review both estimates before restocking.'
+                  : 'The selected model and LightGBM predict different demand. Review both estimates before restocking.',
+            ),
           ],
-          if (selectedModel != 'lightgbm' && selected != null &&
+          if (selectedModel != 'lightgbm' &&
+              selected != null &&
               !analysis.preliminaryComparisonEligible) ...[
             const SizedBox(height: 10),
-            Text(historical ? 'Independent model comparison is not evaluated for cold-start fallback forecasts.' : 'The saved forecasts could not be aligned by date and unit, so a model difference is unavailable.',
-              style: TextStyle(fontSize: 12, color: _forecastMuted)),
+            Text(
+              historical
+                  ? 'Independent model comparison is not evaluated for cold-start fallback forecasts.'
+                  : 'The saved forecasts could not be aligned by date and unit, so a model difference is unavailable.',
+              style: TextStyle(fontSize: 12, color: _forecastMuted),
+            ),
           ],
           const SizedBox(height: 16),
           _RecommendationMetric(
@@ -10003,28 +13849,46 @@ class _RecommendationCard extends StatelessWidget {
             coverDays == null ? 'Unavailable' : 'About $coverDays days',
           ),
           const SizedBox(height: 14),
-          Text('LightGBM preliminary comparison',
-            style: const TextStyle(fontSize: 13,
-              fontWeight: FontWeight.w600, color: _forecastInk)),
+          Text(
+            'LightGBM preliminary comparison',
+            style: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: _forecastInk,
+            ),
+          ),
           const SizedBox(height: 5),
-          _RecommendationMetric('LightGBM expected demand, 28 days',
+          _RecommendationMetric(
+            'LightGBM expected demand, 28 days',
             (referenceUsable || historical)
-              ? _withUnit(reference.predictedDemand, reference.inventoryUnit)
-              : 'Unavailable'),
-          _RecommendationMetric('LightGBM preliminary shortfall',
+                ? _withUnit(reference.predictedDemand, reference.inventoryUnit)
+                : 'Unavailable',
+          ),
+          _RecommendationMetric(
+            'LightGBM preliminary shortfall',
             referenceUsable
-              ? _withUnit(reference.suggestedRestockQuantity, reference.inventoryUnit)
-              : 'Unavailable'),
+                ? _withUnit(
+                    reference.suggestedRestockQuantity,
+                    reference.inventoryUnit,
+                  )
+                : 'Unavailable',
+          ),
           if (reference.reliability != PreliminaryReliability.normal &&
               reference.limitations.isNotEmpty)
-            Text(reference.limitations.join(' '),
-              style: const TextStyle(fontSize: 12, color: _forecastMuted)),
+            Text(
+              reference.limitations.join(' '),
+              style: const TextStyle(fontSize: 12, color: _forecastMuted),
+            ),
           const SizedBox(height: 10),
           Text(
             'Selected forecast producer: $producerLabel. '
             '${historical ? 'Historical preliminary estimate using reconstructed stock where available. Nothing is ordered. ' : 'Uses the saved 28-day forecast and current saleable stock. Guidance only - nothing is ordered. '}'
             '${selectedEvidenceMissing ? 'Selected-model guidance is unavailable.' : preliminary.limitations.join(' ')}',
-            style: const TextStyle(fontSize: 12, height: 1.45, color: _forecastMuted),
+            style: const TextStyle(
+              fontSize: 12,
+              height: 1.45,
+              color: _forecastMuted,
+            ),
           ),
         ],
       ),
@@ -10085,7 +13949,7 @@ class _ProductForecastContextState extends State<_ProductForecastContext> {
     final forecast = analysis.forecast;
     final seasonalContext = forecast.seasonalContext;
     final seasonal = forecast.experimentalFallbackReason != null
-        ? 'Not applied · ${_readable(forecast.experimentalFallbackReason!)}'
+        ? 'Not applied · ${_forecastWarningMessage(forecast.experimentalFallbackReason!)}'
         : seasonalContext == null
         ? 'Not available for this forecast method'
         : '${_readable(seasonalContext.seasonalRelevance)} · ${_readable(seasonalContext.evidenceLevel)}';
@@ -10100,7 +13964,7 @@ class _ProductForecastContextState extends State<_ProductForecastContext> {
     final additionalLimitations = <String>[
       'Promotions, local projects, or price changes may affect future demand.',
       'Forecast reliability depends on available and accurate sales history.',
-      ...forecast.warnings.map(_readable),
+      ...forecast.warnings.map(_forecastWarningMessage),
     ];
 
     final contextPadding = MediaQuery.sizeOf(context).width >= 640
@@ -10356,7 +14220,6 @@ class _ForecastContextMetric extends StatelessWidget {
   );
 }
 
-
 // FORECAST_ACCURACY_DEMO_START -------------------------------------------------
 // TEMPORARY HARDCODED CHAPTER 4 UI PROTOTYPE — DEMO DATA, NOT REAL EVALUATIONS.
 // These values have NOT been calculated from Supabase, saved forecasts or sales.
@@ -10366,10 +14229,7 @@ class _ForecastContextMetric extends StatelessWidget {
 // Illustrative math: (|112-100| + |95-105|) / (100+105) *100 = 10.7% WAPE;
 // bias: ((112+95) - (100+105)) / (100+105) *100 = +1.0% (rounded).
 class _ForecastAccuracyDemo extends StatefulWidget {
-  const _ForecastAccuracyDemo({
-    required this.productName,
-    required this.unit,
-  });
+  const _ForecastAccuracyDemo({required this.productName, required this.unit});
 
   final String productName;
   final String unit;
@@ -10396,11 +14256,19 @@ class _ForecastAccuracyDemoState extends State<_ForecastAccuracyDemo> {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: const TextStyle(fontSize: 11, color: _trackingMuted)),
+        Text(
+          label,
+          style: const TextStyle(fontSize: 11, color: _trackingMuted),
+        ),
         const SizedBox(height: 5),
-        Text(value, style: const TextStyle(
-          fontSize: 19, fontWeight: FontWeight.w600, color: _trackingInk,
-        )),
+        Text(
+          value,
+          style: const TextStyle(
+            fontSize: 19,
+            fontWeight: FontWeight.w600,
+            color: _trackingInk,
+          ),
+        ),
       ],
     ),
   );
@@ -10408,89 +14276,112 @@ class _ForecastAccuracyDemoState extends State<_ForecastAccuracyDemo> {
   Widget _monitorRow(String period, String progress, double fraction) =>
       Padding(
         padding: const EdgeInsets.symmetric(vertical: 12),
-        child: LayoutBuilder(builder: (context, limits) {
-          final label = Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(widget.productName, maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 13,
-                    fontWeight: FontWeight.w600, color: _trackingInk)),
-              const SizedBox(height: 3),
-              Text(period, style: const TextStyle(fontSize: 12,
-                  color: _trackingMuted)),
-              const SizedBox(height: 3),
-              const Text('Eligibility: Awaiting period completion',
-                  style: TextStyle(fontSize: 11, color: _trackingAccentStrong)),
-            ],
-          );
-          final meter = Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text(progress, style: const TextStyle(fontSize: 12,
-                  color: _trackingBody)),
-              const SizedBox(height: 7),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(99),
-                child: LinearProgressIndicator(
-                  value: fraction,
-                  minHeight: 5,
-                  color: _trackingAccent,
-                  backgroundColor: _trackingLine,
+        child: LayoutBuilder(
+          builder: (context, limits) {
+            final label = Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  widget.productName,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: _trackingInk,
+                  ),
                 ),
-              ),
-            ],
-          );
-          if (limits.maxWidth < 390) {
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [label, const SizedBox(height: 10), meter],
+                const SizedBox(height: 3),
+                Text(
+                  period,
+                  style: const TextStyle(fontSize: 12, color: _trackingMuted),
+                ),
+                const SizedBox(height: 3),
+                const Text(
+                  'Eligibility: Awaiting period completion',
+                  style: TextStyle(fontSize: 11, color: _trackingAccentStrong),
+                ),
+              ],
             );
-          }
-          return Row(children: [
-            Expanded(child: label),
-            const SizedBox(width: 14),
-            SizedBox(width: 116, child: meter),
-          ]);
-        }),
+            final meter = Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  progress,
+                  style: const TextStyle(fontSize: 12, color: _trackingBody),
+                ),
+                const SizedBox(height: 7),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(99),
+                  child: LinearProgressIndicator(
+                    value: fraction,
+                    minHeight: 5,
+                    color: _trackingAccent,
+                    backgroundColor: _trackingLine,
+                  ),
+                ),
+              ],
+            );
+            if (limits.maxWidth < 390) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [label, const SizedBox(height: 10), meter],
+              );
+            }
+            return Row(
+              children: [
+                Expanded(child: label),
+                const SizedBox(width: 14),
+                SizedBox(width: 116, child: meter),
+              ],
+            );
+          },
+        ),
       );
 
-  Widget _tableRow(List<String> values, List<int> widths,
-      {bool header = false}) {
+  Widget _tableRow(
+    List<String> values,
+    List<int> widths, {
+    bool header = false,
+  }) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13),
       decoration: BoxDecoration(
         color: header ? _trackingSubtle : Colors.white,
         border: const Border(bottom: BorderSide(color: _trackingLine)),
       ),
-      child: Row(children: [
-        for (var i = 0; i < values.length; i++)
-          Expanded(
-            flex: widths[i],
-            child: Padding(
-              padding: EdgeInsets.only(left: i == 0 ? 0 : 9),
-              child: Text(
-                values[i],
-                maxLines: header ? 3 : 4,
-                overflow: TextOverflow.ellipsis,
-                textAlign: i == 0 ? TextAlign.left : TextAlign.right,
-                style: TextStyle(
-                  fontSize: header ? 11 : 12,
-                  color: header ? _trackingMuted : _trackingInk,
-                  fontWeight: header ? FontWeight.w500 : FontWeight.w600,
-                  height: 1.35,
+      child: Row(
+        children: [
+          for (var i = 0; i < values.length; i++)
+            Expanded(
+              flex: widths[i],
+              child: Padding(
+                padding: EdgeInsets.only(left: i == 0 ? 0 : 9),
+                child: Text(
+                  values[i],
+                  maxLines: header ? 3 : 4,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: i == 0 ? TextAlign.left : TextAlign.right,
+                  style: TextStyle(
+                    fontSize: header ? 11 : 12,
+                    color: header ? _trackingMuted : _trackingInk,
+                    fontWeight: header ? FontWeight.w500 : FontWeight.w600,
+                    height: 1.35,
+                  ),
                 ),
               ),
             ),
-          ),
-      ]),
+        ],
+      ),
     );
   }
 
-  Widget _horizontalTable({required double minimumWidth,
-      required List<Widget> rows}) => _card(
-    LayoutBuilder(builder: (context, limits) =>
-      SingleChildScrollView(
+  Widget _horizontalTable({
+    required double minimumWidth,
+    required List<Widget> rows,
+  }) => _card(
+    LayoutBuilder(
+      builder: (context, limits) => SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         child: SizedBox(
           width: max(minimumWidth, limits.maxWidth),
@@ -10505,165 +14396,274 @@ class _ForecastAccuracyDemoState extends State<_ForecastAccuracyDemo> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _card(Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 12,
-                runSpacing: 10,
-                children: [
-                  const Row(mainAxisSize: MainAxisSize.min, children: [
-                    Icon(Icons.insights_outlined, color: _trackingAccent,
-                        size: 25),
-                    SizedBox(width: 10),
-                    Text('Forecast performance preview', style: TextStyle(
-                      fontSize: 18, fontWeight: FontWeight.w600,
-                      color: _trackingInk,
-                    )),
-                  ]),
-
-                ],
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                'Illustrative interface for monitoring saved 28-day forecasts '
-                'and evaluating completed periods against recorded customer sales.',
-                style: TextStyle(fontSize: 12, height: 1.45,
-                    color: _trackingMuted),
-              ),
-              const SizedBox(height: 18),
-              LayoutBuilder(builder: (context, limits) {
-                final values = [
-                  _label('Saved forecasts monitored', '4'),
-                  _label('Completed eligible evaluations', '2'),
-                  _label('Current status', '2 awaiting evaluation'),
-                ];
-                if (limits.maxWidth < 540) {
-                  return Wrap(spacing: 22, runSpacing: 14,
-                    children: [for (final value in values)
-                      SizedBox(width: limits.maxWidth < 350
-                        ? limits.maxWidth
-                        : (limits.maxWidth - 22) / 2,
-                        child: value)],
-                  );
-                }
-                return Row(children: [
-                  for (final value in values) Expanded(child: value),
-                ]);
-              }),
-              const SizedBox(height: 16),
-              const Divider(color: _trackingLine),
-              const SizedBox(height: 12),
-              const Text('Monitored 28-day forecasts', style: TextStyle(
-                  fontSize: 13, fontWeight: FontWeight.w600,
-                  color: _trackingInk)),
-              _monitorRow('Nov 1–28, 2026', '19 / 28 days', 19 / 28),
-              const Divider(height: 1, color: _trackingLine),
-              _monitorRow('Nov 15–Dec 12, 2026', '5 / 28 days', 5 / 28),
-              const SizedBox(height: 5),
-              const Text('Example monitoring progress only. Periods and '
-                'percentages are not linked to saved forecasts.',
-                style: TextStyle(fontSize: 11, color: _trackingMuted)),
-            ],
-          ),
-        )),
-        const SizedBox(height: 20),
-        const Text('Historical Forecast Performance',
-          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600,
-              color: _trackingInk)),
-        const SizedBox(height: 5),
-        const Text('Sample evaluation summary by inventory unit · '
-          'not measured system accuracy',
-          style: TextStyle(fontSize: 12, color: _trackingMuted)),
-        const SizedBox(height: 10),
-        _horizontalTable(minimumWidth: 610, rows: [
-          _tableRow(['Inventory Unit', 'Eligible Evaluations', 'WAPE',
-            'Forecast Bias'], [25, 27, 23, 25], header: true),
-          _tableRow([widget.unit, '2', '10.7%', '+1.0%'],
-            [25, 27, 23, 25]),
-        ]),
-        const SizedBox(height: 18),
-        const Text('Completed forecast evaluations · sample records',
-          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600,
-              color: _trackingInk)),
-        const SizedBox(height: 10),
-        _horizontalTable(minimumWidth: 850, rows: [
-          _tableRow(['Saved / Product', 'Forecast Period',
-             'Forecasted Demand', 'Actual Sales', 'Status'],
-             [29, 23, 17, 16, 15], header: true),
-          _tableRow(['Jul 31, 2026\n${widget.productName}',
-             'Aug 1–28, 2026', '112 ${widget.unit}',
-             '100 ${widget.unit}', 'Evaluated'],
-             [29, 23, 17, 16, 15]),
-          _tableRow(['Aug 31, 2026\n${widget.productName}',
-             'Sep 1–28, 2026', '95 ${widget.unit}',
-             '105 ${widget.unit}', 'Evaluated'],
-             [29, 23, 17, 16, 15]),
-        ]),
-        const SizedBox(height: 14),
-        _card(Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            InkWell(
-              onTap: () => setState(() =>
-                  _showMethodology = !_showMethodology),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                    horizontal: 16, vertical: 13),
-                child: Row(children: [
-                  const Expanded(child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('How is forecast performance measured?',
-                        style: TextStyle(fontWeight: FontWeight.w600,
-                          color: _trackingInk, fontSize: 13)),
-                      SizedBox(height: 3),
-                      Text('Data eligibility, WAPE and Bias',
-                        style: TextStyle(color: _trackingMuted,
-                          fontSize: 12)),
-                    ],
-                  )),
-                  Icon(_showMethodology
-                      ? Icons.keyboard_arrow_up
-                      : Icons.keyboard_arrow_down,
-                      color: _trackingMuted),
-                ]),
-              ),
-            ),
-            if (_showMethodology)
-              const Padding(
-                padding: EdgeInsets.fromLTRB(16, 0, 16, 18),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+        _card(
+          Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 12,
+                  runSpacing: 10,
                   children: [
-                    Divider(color: _trackingLine),
-                    SizedBox(height: 12),
-                    Text('WAPE = Σ|forecast − actual| ÷ Σactual × 100',
-                      style: TextStyle(fontSize: 12, color: _trackingInk)),
-                    SizedBox(height: 8),
-                    Text('Bias = (Σforecast − Σactual) ÷ Σactual × 100',
-                      style: TextStyle(fontSize: 12, color: _trackingInk)),
-                    SizedBox(height: 9),
-                    Text('Example: forecast totals 207 and actual sales '
-                      'total 205, so WAPE = 22/205 = 10.7% and Bias = '
-                      '2/205 = +1.0%. A saved 28-day period must finish '
-                      'before real sales can be evaluated.',
-                      style: TextStyle(fontSize: 12, height: 1.45,
-                        color: _trackingMuted)),
+                    const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.insights_outlined,
+                          color: _trackingAccent,
+                          size: 25,
+                        ),
+                        SizedBox(width: 10),
+                        Text(
+                          'Forecast performance preview',
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w600,
+                            color: _trackingInk,
+                          ),
+                        ),
+                      ],
+                    ),
                   ],
                 ),
-              ),
-          ],
-        )),
+                const SizedBox(height: 8),
+                const Text(
+                  'Illustrative interface for monitoring saved 28-day forecasts '
+                  'and evaluating completed periods against recorded customer sales.',
+                  style: TextStyle(
+                    fontSize: 12,
+                    height: 1.45,
+                    color: _trackingMuted,
+                  ),
+                ),
+                const SizedBox(height: 18),
+                LayoutBuilder(
+                  builder: (context, limits) {
+                    final values = [
+                      _label('Saved forecasts monitored', '4'),
+                      _label('Completed eligible evaluations', '2'),
+                      _label('Current status', '2 awaiting evaluation'),
+                    ];
+                    if (limits.maxWidth < 540) {
+                      return Wrap(
+                        spacing: 22,
+                        runSpacing: 14,
+                        children: [
+                          for (final value in values)
+                            SizedBox(
+                              width: limits.maxWidth < 350
+                                  ? limits.maxWidth
+                                  : (limits.maxWidth - 22) / 2,
+                              child: value,
+                            ),
+                        ],
+                      );
+                    }
+                    return Row(
+                      children: [
+                        for (final value in values) Expanded(child: value),
+                      ],
+                    );
+                  },
+                ),
+                const SizedBox(height: 16),
+                const Divider(color: _trackingLine),
+                const SizedBox(height: 12),
+                const Text(
+                  'Monitored 28-day forecasts',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: _trackingInk,
+                  ),
+                ),
+                _monitorRow('Nov 1–28, 2026', '19 / 28 days', 19 / 28),
+                const Divider(height: 1, color: _trackingLine),
+                _monitorRow('Nov 15–Dec 12, 2026', '5 / 28 days', 5 / 28),
+                const SizedBox(height: 5),
+                const Text(
+                  'Example monitoring progress only. Periods and '
+                  'percentages are not linked to saved forecasts.',
+                  style: TextStyle(fontSize: 11, color: _trackingMuted),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 20),
+        const Text(
+          'Historical Forecast Performance',
+          style: TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w600,
+            color: _trackingInk,
+          ),
+        ),
+        const SizedBox(height: 5),
+        const Text(
+          'Sample evaluation summary by inventory unit · '
+          'not measured system accuracy',
+          style: TextStyle(fontSize: 12, color: _trackingMuted),
+        ),
         const SizedBox(height: 10),
-        const Text('DEMONSTRATION ONLY: Values above are hardcoded '
+        _horizontalTable(
+          minimumWidth: 610,
+          rows: [
+            _tableRow(
+              [
+                'Inventory Unit',
+                'Eligible Evaluations',
+                'WAPE',
+                'Forecast Bias',
+              ],
+              [25, 27, 23, 25],
+              header: true,
+            ),
+            _tableRow([widget.unit, '2', '10.7%', '+1.0%'], [25, 27, 23, 25]),
+          ],
+        ),
+        const SizedBox(height: 18),
+        const Text(
+          'Completed forecast evaluations · sample records',
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            color: _trackingInk,
+          ),
+        ),
+        const SizedBox(height: 10),
+        _horizontalTable(
+          minimumWidth: 850,
+          rows: [
+            _tableRow(
+              [
+                'Saved / Product',
+                'Forecast Period',
+                'Forecasted Demand',
+                'Actual Sales',
+                'Status',
+              ],
+              [29, 23, 17, 16, 15],
+              header: true,
+            ),
+            _tableRow(
+              [
+                'Jul 31, 2026\n${widget.productName}',
+                'Aug 1–28, 2026',
+                '112 ${widget.unit}',
+                '100 ${widget.unit}',
+                'Evaluated',
+              ],
+              [29, 23, 17, 16, 15],
+            ),
+            _tableRow(
+              [
+                'Aug 31, 2026\n${widget.productName}',
+                'Sep 1–28, 2026',
+                '95 ${widget.unit}',
+                '105 ${widget.unit}',
+                'Evaluated',
+              ],
+              [29, 23, 17, 16, 15],
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        _card(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              InkWell(
+                onTap: () =>
+                    setState(() => _showMethodology = !_showMethodology),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 13,
+                  ),
+                  child: Row(
+                    children: [
+                      const Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'How is forecast performance measured?',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w600,
+                                color: _trackingInk,
+                                fontSize: 13,
+                              ),
+                            ),
+                            SizedBox(height: 3),
+                            Text(
+                              'Data eligibility, WAPE and Bias',
+                              style: TextStyle(
+                                color: _trackingMuted,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Icon(
+                        _showMethodology
+                            ? Icons.keyboard_arrow_up
+                            : Icons.keyboard_arrow_down,
+                        color: _trackingMuted,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (_showMethodology)
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(16, 0, 16, 18),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Divider(color: _trackingLine),
+                      SizedBox(height: 12),
+                      Text(
+                        'WAPE = Σ|forecast − actual| ÷ Σactual × 100',
+                        style: TextStyle(fontSize: 12, color: _trackingInk),
+                      ),
+                      SizedBox(height: 8),
+                      Text(
+                        'Bias = (Σforecast − Σactual) ÷ Σactual × 100',
+                        style: TextStyle(fontSize: 12, color: _trackingInk),
+                      ),
+                      SizedBox(height: 9),
+                      Text(
+                        'Example: forecast totals 207 and actual sales '
+                        'total 205, so WAPE = 22/205 = 10.7% and Bias = '
+                        '2/205 = +1.0%. A saved 28-day period must finish '
+                        'before real sales can be evaluated.',
+                        style: TextStyle(
+                          fontSize: 12,
+                          height: 1.45,
+                          color: _trackingMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        const Text(
+          'DEMONSTRATION ONLY: Values above are hardcoded '
           'illustrations for a UI prototype, not measured forecast results.',
-          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600,
-            color: _trackingAccentStrong)),
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+            color: _trackingAccentStrong,
+          ),
+        ),
       ],
     );
   }
@@ -10676,12 +14676,14 @@ class _TrackingForecastAccuracy extends StatefulWidget {
     required this.loading,
     this.error,
     this.onRetry,
+    this.onPageChanged,
   });
 
   final ForecastPerformanceReport? report;
   final bool loading;
   final String? error;
   final VoidCallback? onRetry;
+  final ValueChanged<int>? onPageChanged;
 
   @override
   State<_TrackingForecastAccuracy> createState() =>
@@ -10701,6 +14703,7 @@ class _TrackingForecastAccuracyState extends State<_TrackingForecastAccuracy> {
         loading: widget.loading,
         error: widget.error,
         onRetry: widget.onRetry,
+        onPageChanged: widget.onPageChanged,
       );
     }
     Widget content;
@@ -10881,13 +14884,16 @@ class _TrackingAccuracyMainCard extends StatelessWidget {
     final hasItems = report.items.isNotEmpty;
     final dataUnavailable = !report.dataSourceAvailable;
     final awaitingCompletion = monitored.any(
-        (item) => item.evaluationStatus == 'awaiting_completion');
+      (item) => item.evaluationStatus == 'awaiting_completion',
+    );
     final title = !hasItems
         ? 'No saved forecasts yet'
         : dataUnavailable
         ? 'Forecast accuracy unavailable'
         : evaluated.isEmpty
-        ? awaitingCompletion ? 'Awaiting completed forecasts' : 'No eligible evaluations yet'
+        ? awaitingCompletion
+              ? 'Awaiting completed forecasts'
+              : 'No eligible evaluations yet'
         : 'Forecast performance available';
     final message = !hasItems
         ? 'Accuracy monitoring begins after an immutable 28-day forecast has been saved.'
@@ -10896,8 +14902,8 @@ class _TrackingAccuracyMainCard extends StatelessWidget {
               'Recorded sales are currently unavailable for evaluation.')
         : evaluated.isEmpty
         ? awaitingCompletion
-            ? 'Accuracy becomes eligible the day after each full forecast period ends in Asia/Manila, once completed sales are available.'
-            : 'Saved windows are not yet eligible. Review each window below for its specific data limitation.'
+              ? 'Accuracy becomes eligible the day after each full forecast period ends in Asia/Manila, once completed sales are available.'
+              : 'Saved windows are not yet eligible. Review each window below for its specific data limitation.'
         : 'Completed eligible forecasts are compared with recorded customer sales for the same forecast periods.';
     final status = !hasItems
         ? 'No saved forecasts'
@@ -10932,7 +14938,9 @@ class _TrackingAccuracyMainCard extends StatelessWidget {
                   Expanded(
                     child: Text(
                       title,
-                      key: !hasItems ? const Key('forecast-performance-empty') : null,
+                      key: !hasItems
+                          ? const Key('forecast-performance-empty')
+                          : null,
                       style: const TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.w600,
@@ -10954,12 +14962,17 @@ class _TrackingAccuracyMainCard extends StatelessWidget {
               const SizedBox(height: 8),
               const Text(
                 'Operational accuracy: LightGBM only. Comparing all four models requires a separate, fair evaluation.',
-                style: TextStyle(fontSize: 12, height: 1.4, color: _trackingMuted),
+                style: TextStyle(
+                  fontSize: 12,
+                  height: 1.4,
+                  color: _trackingMuted,
+                ),
               ),
               const SizedBox(height: 20),
               _TrackingAccuracySummary(
                 saved: report.savedRecommendationCount ?? report.items.length,
-                monitored: report.uniqueForecastWindowCount ?? report.items.length,
+                monitored:
+                    report.uniqueForecastWindowCount ?? report.items.length,
                 evaluated: evaluated.length,
                 status: status,
               ),
@@ -10993,10 +15006,7 @@ class _TrackingAccuracySummary extends StatelessWidget {
     builder: (context, constraints) {
       // Use the actual API values; no demo values or new calculations.
       final cells = [
-        _TrackingAccuracySummaryCell(
-          label: 'Saved recommendation records',
-          value: '$saved',
-        ),
+        _TrackingAccuracySummaryCell(label: 'Saved forecasts', value: '$saved'),
         _TrackingAccuracySummaryCell(
           label: 'Unique forecast windows',
           value: '$monitored',
@@ -11029,8 +15039,7 @@ class _TrackingAccuracySummary extends StatelessWidget {
           spacing: 18,
           runSpacing: 12,
           children: [
-            for (final cell in cells)
-              SizedBox(width: cellWidth, child: cell),
+            for (final cell in cells) SizedBox(width: cellWidth, child: cell),
           ],
         );
       }
@@ -11180,13 +15189,20 @@ class _TrackingMonitoredForecastRow extends StatelessWidget {
                 ),
                 if (item.sourceRecommendationCount > 1) ...[
                   const SizedBox(height: 2),
-                  Text('${item.sourceRecommendationCount} saved recommendations, one forecast window',
-                    style: const TextStyle(fontSize: 11, color: _trackingMuted)),
+                  Text(
+                    '${item.sourceRecommendationCount} saved recommendations, one forecast window',
+                    style: const TextStyle(fontSize: 11, color: _trackingMuted),
+                  ),
                 ],
                 if (item.predictionConflict) ...[
                   const SizedBox(height: 2),
-                  const Text('Saved predictions differ; earliest prediction selected.',
-                    style: TextStyle(fontSize: 11, color: _trackingAccentStrong)),
+                  const Text(
+                    'Saved predictions differ; earliest prediction selected.',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: _trackingAccentStrong,
+                    ),
+                  ),
                 ],
                 const SizedBox(height: 2),
                 Text(
@@ -11199,10 +15215,12 @@ class _TrackingMonitoredForecastRow extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 2),
-                Text(item.statusExplanation,
+                Text(
+                  item.statusExplanation,
                   maxLines: 3,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 11, color: _trackingMuted)),
+                  style: const TextStyle(fontSize: 11, color: _trackingMuted),
+                ),
               ],
             ),
           ),
@@ -11287,8 +15305,10 @@ class _TrackingCompletedAccuracy extends StatelessWidget {
           child: summaries.isEmpty
               ? const Padding(
                   padding: EdgeInsets.symmetric(horizontal: 16, vertical: 18),
-                  child: Text('No accuracy summary is available.',
-                    style: TextStyle(fontSize: 12, color: _trackingMuted)),
+                  child: Text(
+                    'No accuracy summary is available.',
+                    style: TextStyle(fontSize: 12, color: _trackingMuted),
+                  ),
                 )
               : _TrackingAccuracySummaryTable(summaries: summaries),
         ),
@@ -11306,8 +15326,10 @@ class _TrackingCompletedAccuracy extends StatelessWidget {
           child: items.isEmpty
               ? const Padding(
                   padding: EdgeInsets.symmetric(horizontal: 16, vertical: 18),
-                  child: Text('No completed evaluations are available.',
-                    style: TextStyle(fontSize: 12, color: _trackingMuted)),
+                  child: Text(
+                    'No completed evaluations are available.',
+                    style: TextStyle(fontSize: 12, color: _trackingMuted),
+                  ),
                 )
               : _TrackingCompletedAccuracyTable(items: items),
         ),
@@ -11496,11 +15518,21 @@ class _TrackingAccuracyTableRow extends StatelessWidget {
                       ),
                     ),
                     if (value.sourceRecommendationCount > 1)
-                      Text('${value.sourceRecommendationCount} saved recommendations; one evaluation',
-                        style: const TextStyle(fontSize: 11, color: _trackingMuted)),
+                      Text(
+                        '${value.sourceRecommendationCount} saved recommendations; one evaluation',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: _trackingMuted,
+                        ),
+                      ),
                     if (value.predictionConflict)
-                      const Text('Different predictions; earliest saved selected',
-                        style: TextStyle(fontSize: 11, color: _trackingAccentStrong)),
+                      const Text(
+                        'Different predictions; earliest saved selected',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: _trackingAccentStrong,
+                        ),
+                      ),
                   ],
                 ),
         ),
@@ -12074,7 +16106,11 @@ class _TrackingQuantityText extends StatelessWidget {
     TextSpan(
       children: [
         TextSpan(
-          text: value == null ? 'Not recorded' : signed ? _signedQuantity(value!) : _quantity(value),
+          text: value == null
+              ? 'Not recorded'
+              : signed
+              ? _signedQuantity(value!)
+              : _quantity(value),
           style: const TextStyle(
             fontSize: 13,
             fontWeight: FontWeight.w500,
@@ -12133,8 +16169,7 @@ _TrackingForecastProgress _trackingForecastProgress(
       fraction: 0,
     );
   }
-  final manilaNow = DateTime.now().toUtc().add(const Duration(hours: 8));
-  final today = DateTime.utc(manilaNow.year, manilaNow.month, manilaNow.day);
+  final today = _manilaToday();
   final totalDays = end.difference(start).inDays + 1;
   if (today.isBefore(start)) {
     final startsIn = start.difference(today).inDays;
@@ -12549,7 +16584,7 @@ class _TrackingRestockRecordsState extends State<_TrackingRestockRecords> {
                 children: [
                   Text(
                     widget.hasProductSelection
-                        ? 'No saved recommendations for this product yet.'
+                        ? 'No approved, applied recommendation-linked restocks for this product yet. Historical supplier deliveries appear in Stock Movements.'
                         : 'Select a product to review restock records.',
                     key: Key('recommendation-history-empty'),
                     textAlign: TextAlign.center,
@@ -12688,51 +16723,39 @@ class _TrackingRecordsToolbar extends StatelessWidget {
             ),
           ),
         );
-        final filterControl = Container(
-          height: 36,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            border: Border.all(color: _trackingLineStrong),
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: DropdownButtonHideUnderline(
-            child: DropdownButton<_TrackingMatchFilter>(
-              value: filter,
-              isExpanded: true,
-              icon: const Icon(LucideIcons.chevronDown, size: 15),
-              style: const TextStyle(fontSize: 13, color: _trackingBody),
-              items: const [
-                DropdownMenuItem(
-                  value: _TrackingMatchFilter.all,
-                  child: Text(
-                    'All records',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                DropdownMenuItem(
-                  value: _TrackingMatchFilter.matched,
-                  child: Text(
-                    'With detected stock entry',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                DropdownMenuItem(
-                  value: _TrackingMatchFilter.unmatched,
-                  child: Text(
-                    'No detected stock entry',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ],
-              onChanged: (value) {
-                if (value != null) onFilterChanged(value);
-              },
+        final filterControl = AppStyledDropdown<_TrackingMatchFilter>(
+          value: filter,
+          isDense: true,
+          style: const TextStyle(fontSize: 13, color: _trackingBody),
+          items: const [
+            DropdownMenuItem(
+              value: _TrackingMatchFilter.all,
+              child: Text(
+                'All records',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
             ),
-          ),
+            DropdownMenuItem(
+              value: _TrackingMatchFilter.matched,
+              child: Text(
+                'With detected stock entry',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            DropdownMenuItem(
+              value: _TrackingMatchFilter.unmatched,
+              child: Text(
+                'No detected stock entry',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+          onChanged: (value) {
+            if (value != null) onFilterChanged(value);
+          },
         );
         final count = Text(
           '$recordCount ${recordCount == 1 ? 'record' : 'records'}',
@@ -12810,9 +16833,12 @@ class _TrackingRecordsDesktop extends StatelessWidget {
           curve: const Cubic(.23, 1, .32, 1),
           alignment: Alignment.topCenter,
           child: expandedId == item.recordKey
-              ? _TrackingRecordDetails(item: item,
+              ? _TrackingRecordDetails(
+                  item: item,
                   onReconcile: () => onReconcile(item),
-                  reconciling: mutatingRecommendationId == item.recommendationId)
+                  reconciling:
+                      mutatingRecommendationId == item.recommendationId,
+                )
               : const SizedBox.shrink(),
         ),
       ],
@@ -13059,9 +17085,12 @@ class _TrackingRecordsMobile extends StatelessWidget {
           curve: const Cubic(.23, 1, .32, 1),
           alignment: Alignment.topCenter,
           child: expandedId == item.recordKey
-              ? _TrackingRecordDetails(item: item,
+              ? _TrackingRecordDetails(
+                  item: item,
                   onReconcile: () => onReconcile(item),
-                  reconciling: mutatingRecommendationId == item.recommendationId)
+                  reconciling:
+                      mutatingRecommendationId == item.recommendationId,
+                )
               : const SizedBox.shrink(),
         ),
       ],
@@ -13153,8 +17182,11 @@ class _TrackingRestockDifference extends StatelessWidget {
 }
 
 class _TrackingRecordDetails extends StatelessWidget {
-  const _TrackingRecordDetails({required this.item,
-    required this.onReconcile, required this.reconciling});
+  const _TrackingRecordDetails({
+    required this.item,
+    required this.onReconcile,
+    required this.reconciling,
+  });
 
   final RecommendationTrackingItem item;
   final VoidCallback onReconcile;
@@ -13163,20 +17195,32 @@ class _TrackingRecordDetails extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final fields = <(String, String)>[
-      (item.transactionId != null ? 'Restock applied' : 'Forecast saved', _trackingRecordDate(item.recommendationDate)),
+      (
+        item.transactionId != null ? 'Restock applied' : 'Forecast saved',
+        _trackingRecordDate(item.recommendationDate),
+      ),
       (
         'Forecast period',
-        item.forecastPeriodStart == null || item.forecastPeriodEnd == null ? 'Not recorded' : '${_trackingPeriod(item.forecastPeriodStart, item.forecastPeriodEnd)} (28 days)',
+        item.forecastPeriodStart == null || item.forecastPeriodEnd == null
+            ? 'Not recorded'
+            : '${_trackingPeriod(item.forecastPeriodStart, item.forecastPeriodEnd)} (28 days)',
       ),
       ('Inventory unit', item.inventoryUnit),
       (
-        item.isReconstructed ? 'Stock before restock' : 'On hand when forecast was saved',
-        item.availableInventory == null ? 'Not recorded' : '${_quantity(item.availableInventory)} ${item.inventoryUnit}',
+        item.isReconstructed
+            ? 'Stock before restock'
+            : 'On hand when forecast was saved',
+        item.availableInventory == null
+            ? 'Not recorded'
+            : '${_quantity(item.availableInventory)} ${item.inventoryUnit}',
       ),
       ('SKU', item.productSku),
       ('Forecast model', item.forecastLabel),
       if (item.assumptions.isNotEmpty)
-        ('Historical evidence', '${item.evidenceLabel}. ${item.assumptions.join(' ')}'),
+        (
+          'Historical evidence',
+          '${item.evidenceLabel}. ${item.assumptions.join(' ')}',
+        ),
     ];
     final details = Wrap(
       spacing: 24,
@@ -13232,10 +17276,13 @@ class _TrackingRecordDetails extends StatelessWidget {
             'No stock-entry evidence has been detected for this recommendation. Actual restock remains unavailable and is not treated as zero.',
             style: TextStyle(fontSize: 12.5, height: 1.4, color: _trackingBody),
           ),
-        if (item.recommendationId != null && item.reconciliationStateVerified) ...[
+        if (item.recommendationId != null &&
+            item.reconciliationStateVerified) ...[
           const SizedBox(height: 8),
-          const Text('Reconciliation records restock variance. It does not update inventory or measure forecast accuracy.',
-            style: TextStyle(fontSize: 12, color: _trackingMuted)),
+          const Text(
+            'Reconciliation records restock variance. It does not update inventory or measure forecast accuracy.',
+            style: TextStyle(fontSize: 12, color: _trackingMuted),
+          ),
           _reconciliationAction(),
         ],
       ],
@@ -13276,15 +17323,20 @@ class _TrackingRecordDetails extends StatelessWidget {
     );
   }
 
-  Widget _reconciliationAction() => item.recommendationId == null || !item.reconciliationStateVerified
+  Widget _reconciliationAction() =>
+      item.recommendationId == null || !item.reconciliationStateVerified
       ? const SizedBox.shrink()
       : Padding(
           padding: const EdgeInsets.only(top: 12),
           child: TextButton(
             onPressed: item.isReconciled || reconciling ? null : onReconcile,
-            child: Text(item.isReconciled
-                ? 'Reconciled' : reconciling
-                    ? 'Reviewing...' : 'Review reconciliation'),
+            child: Text(
+              item.isReconciled
+                  ? 'Reconciled'
+                  : reconciling
+                  ? 'Reviewing...'
+                  : 'Review reconciliation',
+            ),
           ),
         );
 }
@@ -13474,7 +17526,7 @@ class RecommendationTrackingPanel extends StatelessWidget {
         if (!loading && error == null && items.isEmpty) ...[
           const SizedBox(height: 16),
           const Text(
-            'No saved recommendations for this product yet.',
+            'No approved, applied recommendation-linked restocks for this product yet. Historical supplier deliveries appear in Stock Movements.',
             key: Key('recommendation-history-empty'),
           ),
         ],
@@ -13552,7 +17604,9 @@ class _RecommendationHistoryCard extends StatelessWidget {
           ),
           _Metric(
             'Forecast model',
-            item.forecastLabel == 'Not recorded' ? 'Not recorded' : '${item.forecastLabel} (${item.trainingHistoryDays == null ? 'History not recorded' : '${item.trainingHistoryDays}-day history'})',
+            item.forecastLabel == 'Not recorded'
+                ? 'Not recorded'
+                : '${item.forecastLabel} (${item.trainingHistoryDays == null ? 'History not recorded' : '${item.trainingHistoryDays}-day history'})',
           ),
           if (item.assumptions.isNotEmpty) ...[
             const SizedBox(height: 8),
@@ -13691,7 +17745,7 @@ class _ReceiptMatchDialogState extends State<ReceiptMatchDialog> {
                     'Matching links an existing receipt for comparison only. It does not change stock or create a new transaction.',
                   ),
                   const SizedBox(height: 14),
-                  DropdownButtonFormField<RestockReceiptCandidate>(
+                  AppStyledDropdown<RestockReceiptCandidate>(
                     decoration: const InputDecoration(
                       labelText: 'Existing stock receipt',
                       border: OutlineInputBorder(),
@@ -13798,35 +17852,39 @@ class _ReconcileRecommendationDialogState
         child: SizedBox(
           width: 480,
           child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text('Saved recommendation: ${_quantity(widget.recommendation.suggestedQuantity)} ${widget.recommendation.inventoryUnit}'),
-            const SizedBox(height: 8),
-            Text(
-              noReceipts
-                  ? 'No receipt is matched. Confirming finalizes the record without interpreting missing receipts as zero received.'
-                  : '${widget.recommendation.allocatedReceiptCount} receipt(s), totaling ${_quantity(widget.recommendation.allocatedReceivedQuantity)} ${widget.recommendation.inventoryUnit}, are matched.',
-            ),
-            if (!noReceipts) ...[
-              const SizedBox(height: 8),
-              Text('Variance (received minus suggested): ${widget.recommendation.allocatedReceivedQuantity == null || widget.recommendation.suggestedQuantity == null ? 'Unavailable' : '${_signedQuantity(widget.recommendation.allocatedReceivedQuantity! - widget.recommendation.suggestedQuantity!)} ${widget.recommendation.inventoryUnit}'}'),
-            ],
-            const SizedBox(height: 12),
-            const Text(
-              'This finalizes restock variance only. It does not measure forecast accuracy and does not change inventory.',
-            ),
-            const SizedBox(height: 14),
-            TextField(
-              controller: _noteController,
-              maxLength: 500,
-              maxLines: 3,
-              decoration: const InputDecoration(
-                labelText: 'Owner note (optional)',
-                border: OutlineInputBorder(),
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Saved recommendation: ${_quantity(widget.recommendation.suggestedQuantity)} ${widget.recommendation.inventoryUnit}',
               ),
-            ),
-          ],
+              const SizedBox(height: 8),
+              Text(
+                noReceipts
+                    ? 'No receipt is matched. Confirming finalizes the record without interpreting missing receipts as zero received.'
+                    : '${widget.recommendation.allocatedReceiptCount} receipt(s), totaling ${_quantity(widget.recommendation.allocatedReceivedQuantity)} ${widget.recommendation.inventoryUnit}, are matched.',
+              ),
+              if (!noReceipts) ...[
+                const SizedBox(height: 8),
+                Text(
+                  'Variance (received minus suggested): ${widget.recommendation.allocatedReceivedQuantity == null || widget.recommendation.suggestedQuantity == null ? 'Unavailable' : '${_signedQuantity(widget.recommendation.allocatedReceivedQuantity! - widget.recommendation.suggestedQuantity!)} ${widget.recommendation.inventoryUnit}'}',
+                ),
+              ],
+              const SizedBox(height: 12),
+              const Text(
+                'This finalizes restock variance only. It does not measure forecast accuracy and does not change inventory.',
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                controller: _noteController,
+                maxLength: 500,
+                maxLines: 3,
+                decoration: const InputDecoration(
+                  labelText: 'Owner note (optional)',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -14029,9 +18087,14 @@ String _quantity(double? value) {
 String _overviewQuantity(double? value, String? unit) {
   if (value == null) return 'Not recorded';
   if (!value.isFinite) return 'Unavailable';
-  if (value > 0 && value <= 9007199254740991 &&
-      const {'pcs', 'pc', 'piece', 'pieces'}
-          .contains(unit?.trim().toLowerCase())) {
+  if (value > 0 &&
+      value <= 9007199254740991 &&
+      const {
+        'pcs',
+        'pc',
+        'piece',
+        'pieces',
+      }.contains(unit?.trim().toLowerCase())) {
     return '≈${value.toStringAsFixed(0)}';
   }
   return _quantity(value);
@@ -14044,6 +18107,24 @@ String _readable(String value) {
   final words = value.trim().replaceAll('_', ' ').replaceAll('-', ' ');
   return words.isEmpty ? 'Unknown' : words;
 }
+
+String _forecastWarningMessage(String code) => switch (code) {
+  'availability_incomplete_sales_may_understate_unconstrained_demand' =>
+    'Stock availability is incomplete; recorded sales may understate customer demand.',
+  'bias_calibration_factor_clipped' =>
+    'Bias calibration reached its configured limit; review this estimate carefully.',
+  'missing_rpc_rows_interpreted_as_zero_sales' =>
+    'Days without returned sales rows were treated as zero sales; review the sales coverage evidence.',
+  'model_trained_only_on_current_product_location_history' =>
+    'The model used only this product’s history at the selected location.',
+  'negative_model_predictions_clipped_to_zero' =>
+    'Negative model outputs were limited to zero units.',
+  'stockout_censored_targets_excluded' =>
+    'Days affected by stockouts were excluded from model training targets.',
+  'seasonal_context_or_product_context_unavailable' =>
+    'The required seasonal or product context was unavailable, so LightGBM produced this forecast.',
+  _ => '${_readable(code)} (reported by the saved forecast).',
+};
 
 String _timestamp(DateTime value) =>
     value.toLocal().toString().split('.').first;
@@ -14496,10 +18577,9 @@ class _ReplenishmentConfigurationDialogState
                   ),
                   SizedBox(
                     width: 220,
-                    child: DropdownButtonFormField<String>(
+                    child: AppStyledDropdown<String>(
                       key: const Key('config-availability'),
                       initialValue: _availability,
-                      isExpanded: true,
                       decoration: const InputDecoration(
                         labelText: 'Supplier availability',
                         border: OutlineInputBorder(),
@@ -14552,10 +18632,9 @@ class _ReplenishmentConfigurationDialogState
                 title: const Text('Backorder quantity is verified'),
               ),
               const Divider(height: 32),
-              DropdownButtonFormField<String>(
+              AppStyledDropdown<String>(
                 key: const Key('config-data-source'),
                 initialValue: _dataSource,
-                isExpanded: true,
                 decoration: const InputDecoration(
                   labelText: 'Data source',
                   border: OutlineInputBorder(),

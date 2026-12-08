@@ -1,0 +1,15 @@
+﻿date,store_status,source_lines,mapped_forecast_lines,mapped_other_lines,unresolved_lines,source_amount,mapped_forecast_amount,evaluation_ready
+2026-10-27,source_present,34,27,2,5,57785,18425,no
+2026-10-28,source_present,42,30,2,10,26480,11700,no
+2026-10-29,source_present,17,10,1,6,8955,3855,no
+2026-10-30,source_present,20,9,3,8,12440,4320,no
+2026-10-31,source_present,26,16,5,5,42350,4935,no
+2026-11-01,closed_verified_by_store_owner,0,0,0,0,0,0,pending_full_panel_check
+2026-11-02,source_present,20,9,6,5,17730,5680,no
+2026-11-03,source_present,17,7,3,7,6600,970,no
+2026-11-04,source_present,24,8,8,8,9975,1105,no
+2026-11-05,source_present,41,13,3,25,28450,2225,no
+2026-11-06,source_present,1,0,0,1,690,0,no
+2026-11-07,source_present,1,1,0,0,870,870,pending_full_panel_check
+2026-11-08,source_present,18,8,0,10,8615,2295,no
+2026-11-09,source_present,4,1,0,3,2340,190,no

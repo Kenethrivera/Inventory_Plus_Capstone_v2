@@ -65,48 +65,56 @@ class _ForecastOverviewModalFrame extends StatelessWidget {
   }
 }
 
-class _RestockingGuideDialog extends StatelessWidget {
-  const _RestockingGuideDialog();
+class _RestockPrioritiesGuide extends StatelessWidget {
+  const _RestockPrioritiesGuide({required this.initiallyExpanded});
+
+  final bool initiallyExpanded;
 
   @override
-  Widget build(BuildContext context) => _ForecastOverviewModalFrame(
-    title: 'Restocking Guide',
-    subtitle: 'How to read provisional demand and restock estimates',
-    icon: LucideIcons.info,
-    preferredHeight: 570,
-    child: Column(children: [
-      Expanded(child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(20, 18, 20, 12),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('Forecast models can disagree', style: TextStyle(
-            fontSize: 15, fontWeight: FontWeight.w700, color: _forecastInk)),
-          const SizedBox(height: 8),
-          const Text('Each model interprets the same sales history differently. '
-            'Their demand predictions may differ substantially.',
-            style: TextStyle(fontSize: 13, height: 1.45, color: _forecastBody)),
-          const SizedBox(height: 16),
-          _model('Mean28', 'Uses recent average daily sales.'),
-          _model('LightGBM', 'Predicts demand using learned sales patterns.'),
-          _model('Calibrated Blend', 'Combines models and adjusts for historical forecasting bias.'),
-          _model('Seasonal Experimental',
-            'Investigates seasonal demand patterns and remains experimental.'),
-          const SizedBox(height: 16),
-          const Text('No model has yet been established as the most accurate '
-            'through completed, comparable performance evaluation.',
-            style: TextStyle(fontSize: 13, height: 1.45, color: _forecastBody)),
-          const SizedBox(height: 10),
-          const Text('A preliminary restock estimate is guidance, not an '
-            'approved purchase quantity. Review inventory, suppliers, and '
-            'the forecast comparison before deciding.',
-            style: TextStyle(fontSize: 13, height: 1.45, color: _forecastBody)),
-        ]))),
-      const Divider(height: 1, color: _forecastLine),
-      Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-        child: Align(alignment: Alignment.centerRight,
-          child: FilledButton(onPressed: () => Navigator.pop(context, true),
-            child: const Text('View Restock Priorities')))),
-    ]),
-  );
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+    child: ExpansionTile(
+      key: const Key('forecast-restock-guide-strip'),
+      initiallyExpanded: initiallyExpanded,
+      backgroundColor: _forecastAccentSoft,
+      collapsedBackgroundColor: _forecastAccentSoft,
+      iconColor: _forecastAccentDark,
+      collapsedIconColor: _forecastAccentDark,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10),
+        side: BorderSide(color: _forecastAccent.withValues(alpha: .18))),
+      collapsedShape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10),
+        side: BorderSide(color: _forecastAccent.withValues(alpha: .18))),
+      leading: const Icon(LucideIcons.info, size: 20,
+        color: _forecastAccentDark),
+      title: const Text('How to use this list', style: TextStyle(
+        fontSize: 13, fontWeight: FontWeight.w700, color: _forecastInk)),
+      subtitle: const Text('Review demand, stock, and supplier terms before buying',
+        style: TextStyle(fontSize: 11, color: _forecastMuted)),
+      children: [ConstrainedBox(constraints: const BoxConstraints(maxHeight: 220),
+        child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(18, 0, 18, 14),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('Forecast models can disagree', style: TextStyle(
+              fontSize: 13, fontWeight: FontWeight.w700, color: _forecastInk)),
+            const SizedBox(height: 6),
+            const Text('Each model interprets the same sales history differently. '
+              'Their demand predictions may differ substantially.',
+              style: TextStyle(fontSize: 12, height: 1.4, color: _forecastBody)),
+            const SizedBox(height: 8),
+            _model('Mean28', 'Uses recent average daily sales.'),
+            _model('LightGBM', 'Predicts demand using learned sales patterns.'),
+            _model('Calibrated Blend', 'Combines models and adjusts for historical forecasting bias.'),
+            _model('Seasonal Experimental',
+              'Investigates seasonal demand patterns and remains experimental.'),
+            const SizedBox(height: 8),
+            const Text('No model has yet been established as the most accurate '
+              'through completed, comparable performance evaluation.',
+              style: TextStyle(fontSize: 12, height: 1.4, color: _forecastBody)),
+            const SizedBox(height: 8),
+            const Text('A preliminary restock estimate is guidance, not an '
+              'approved purchase quantity. Review inventory, suppliers, and '
+              'the forecast comparison before deciding.',
+              style: TextStyle(fontSize: 12, height: 1.4, color: _forecastBody)),
+          ])))]));
 
   static Widget _model(String title, String explanation) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 6),
@@ -179,7 +187,8 @@ class _CompactSalesEvidenceCard extends StatelessWidget {
 class _RestockPrioritiesDialog extends StatefulWidget {
   const _RestockPrioritiesDialog({required this.api, required this.sessionToken,
     required this.scopeLabel, required this.initial, this.unit,
-    this.category, this.productId, this.scopeSearch});
+    this.category, this.productId, this.scopeSearch,
+    this.initialGuideOpen = false});
 
   final ForecastingApiService api;
   final String sessionToken;
@@ -189,6 +198,7 @@ class _RestockPrioritiesDialog extends StatefulWidget {
   final String? category;
   final String? productId;
   final String? scopeSearch;
+  final bool initialGuideOpen;
 
   @override
   State<_RestockPrioritiesDialog> createState() => _RestockPrioritiesDialogState();
@@ -264,7 +274,9 @@ class _RestockPrioritiesDialogState extends State<_RestockPrioritiesDialog> {
     return _ForecastOverviewModalFrame(title: 'Store Restock Priorities',
       subtitle: 'Provisional LightGBM Restock Guidance · ${widget.scopeLabel}',
       icon: LucideIcons.packagePlus,
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      child: LayoutBuilder(builder: (context, constraints) {
+        final content = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        _RestockPrioritiesGuide(initiallyExpanded: widget.initialGuideOpen),
         Padding(padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
           child: Wrap(spacing: 12, runSpacing: 6, children: [
             Text('Current ${summary?.currentCount ?? '—'}'),
@@ -356,7 +368,11 @@ class _RestockPrioritiesDialogState extends State<_RestockPrioritiesDialog> {
                 setState(() => _page++); _load();
               }, icon: const Icon(LucideIcons.chevronRight, size: 18)),
             ])),
-      ]),
+        ]);
+        if (constraints.maxHeight >= 600) return content;
+        return SingleChildScrollView(child: SizedBox(
+          height: 740, child: content));
+      }),
     );
   }
 

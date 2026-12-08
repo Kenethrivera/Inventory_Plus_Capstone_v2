@@ -1,0 +1,834 @@
+[
+  {
+    "product_id": "68d92c90-eae3-4ee2-a68a-fa5a64561f70",
+    "sku": "SKU-LLCYTB0J",
+    "name": "Acqua Epoxy Tulips — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "890.00",
+    "daily_forecast": "0.06666666666666666666666666667"
+  },
+  {
+    "product_id": "2ed3f441-3439-4d64-bf91-579148761728",
+    "sku": "SKU-1GRYSP1Y",
+    "name": "Acrytex Reducer — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "740.00",
+    "daily_forecast": "0.2666666666666666666666666667"
+  },
+  {
+    "product_id": "3683e8d1-f5fc-4eba-b9ad-5a841cd26908",
+    "sku": "SKU-I3DK3G3I",
+    "name": "Acrytex Tile Red — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "1800.00",
+    "daily_forecast": "0.1333333333333333333333333333"
+  },
+  {
+    "product_id": "b8d03182-b934-4f43-9725-f811aa56001e",
+    "sku": "SKU-JIEVO1E0",
+    "name": "Acrytex Tinting Color — Raw Sienna (1/4 Ltr)",
+    "unit": "ltr",
+    "price": "110.00",
+    "daily_forecast": "0.1333333333333333333333333333"
+  },
+  {
+    "product_id": "0a161d2c-9dd4-4329-8f53-d0464b7527db",
+    "sku": "SKU-DPS5IL28",
+    "name": "Acrytex Tinting Color — Venetian Red (1/4 Ltr)",
+    "unit": "ltr",
+    "price": "110.00",
+    "daily_forecast": "0.06666666666666666666666666667"
+  },
+  {
+    "product_id": "5e11de8f-3d0b-41ef-88e4-5521b84a373e",
+    "sku": "SKU-12JAGO4B",
+    "name": "Alkyd Traffic Paint Yellow — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "1350.00",
+    "daily_forecast": "0.1166666666666666666666666667"
+  },
+  {
+    "product_id": "6080290c-7715-4610-afe1-62388b5de0fa",
+    "sku": "SKU-G2T3GNBG",
+    "name": "Automotive Lacquer Black — 1 Liter",
+    "unit": "ltr",
+    "price": "390.00",
+    "daily_forecast": "0.6666666666666666666666666667"
+  },
+  {
+    "product_id": "af1bbd27-393d-4de0-97ce-5e6a1a350f82",
+    "sku": "SKU-URFVKC7S",
+    "name": "Automotive Lacquer White — 1 Liter",
+    "unit": "ltr",
+    "price": "450.00",
+    "daily_forecast": "0.2"
+  },
+  {
+    "product_id": "af055641-cc68-4ef0-ba64-1ea07073a1ce",
+    "sku": "SKU-QHD5TV8D",
+    "name": "Automotive Raw Sienna — 1 Liter",
+    "unit": "ltr",
+    "price": "450.00",
+    "daily_forecast": "0.06666666666666666666666666667"
+  },
+  {
+    "product_id": "2fe9cc8d-4bc0-4097-a9b9-6173b23c3e2a",
+    "sku": "SKU-54B1889E",
+    "name": "Baby Roller",
+    "unit": "pcs",
+    "price": "70.00",
+    "daily_forecast": "0.07142857142857142857142857143"
+  },
+  {
+    "product_id": "ac446d10-2083-46ad-b94f-e94ef6c251ad",
+    "sku": "SKU-S978RVMK",
+    "name": "Basahan (Rags)",
+    "unit": "kilo",
+    "price": "120.00",
+    "daily_forecast": "0.2333333333333333333333333333"
+  },
+  {
+    "product_id": "02040853-7323-4dab-8a70-09a8d96565e3",
+    "sku": "SKU-YWG3KMJK",
+    "name": "Blind Rivet",
+    "unit": "pcs",
+    "price": "0.75",
+    "daily_forecast": "6.666666666666666666666666667"
+  },
+  {
+    "product_id": "0d88083f-1504-4864-8807-87db89ccdab6",
+    "sku": "SKU-VYGOTITF",
+    "name": "Boral Plaster",
+    "unit": "kilo",
+    "price": "65.00",
+    "daily_forecast": "0.06666666666666666666666666667"
+  },
+  {
+    "product_id": "3a5c6375-167a-4465-9945-90d0eabb3475",
+    "sku": "SKU-N4SWXTB3",
+    "name": "Clear Acrylic Emulsion — 1 Liter",
+    "unit": "ltr",
+    "price": "280.00",
+    "daily_forecast": "0.06666666666666666666666666667"
+  },
+  {
+    "product_id": "02721307-f0be-4116-8433-9cd94a19c9ca",
+    "sku": "SKU-72UR2OH0",
+    "name": "Clear Gloss Lacquer — 1 Liter",
+    "unit": "ltr",
+    "price": "295.00",
+    "daily_forecast": "0.06666666666666666666666666667"
+  },
+  {
+    "product_id": "ec84e902-2c84-4624-aecd-5670e0f98074",
+    "sku": "SKU-WN9CW5ZH",
+    "name": "Clear Sealant",
+    "unit": "pcs",
+    "price": "220.00",
+    "daily_forecast": "0.4"
+  },
+  {
+    "product_id": "05fe8840-dae2-440f-b47d-79728be94e5a",
+    "sku": "SKU-O42NWXBP",
+    "name": "Cutting Disc",
+    "unit": "pcs",
+    "price": "30.00",
+    "daily_forecast": "0.3333333333333333333333333333"
+  },
+  {
+    "product_id": "c943d680-7617-46e2-96a5-b7e7ed855965",
+    "sku": "SKU-5XLHLK8P",
+    "name": "Enamel Brown (Unspecified — Review)",
+    "unit": "ltr",
+    "price": "200.00",
+    "daily_forecast": "0.05"
+  },
+  {
+    "product_id": "f1b805c5-8d8b-4753-bfe2-0041e2197331",
+    "sku": "SKU-2JZ1Z300",
+    "name": "Epoxy Enamel Black — 1 Liter",
+    "unit": "ltr",
+    "price": "320.00",
+    "daily_forecast": "0.1333333333333333333333333333"
+  },
+  {
+    "product_id": "4398c041-f3d1-479c-ba33-cff3eabf4e01",
+    "sku": "SKU-JU6LEI5T",
+    "name": "Epoxy Primer Black — 1 Liter",
+    "unit": "ltr",
+    "price": "420.00",
+    "daily_forecast": "0.06666666666666666666666666667"
+  },
+  {
+    "product_id": "3c868208-98cf-4ecb-868d-159861c14b88",
+    "sku": "SKU-0YCNL7HS",
+    "name": "Epoxy Primer Gray — 1 Liter",
+    "unit": "ltr",
+    "price": "340.00",
+    "daily_forecast": "0.4"
+  },
+  {
+    "product_id": "a27ba8e9-030f-4518-8818-35bd28595154",
+    "sku": "SKU-7IDBG1GJ",
+    "name": "Epoxy Primer Gray — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "890.00",
+    "daily_forecast": "0.5666666666666666666666666667"
+  },
+  {
+    "product_id": "4adf593b-6259-42f7-bfa4-81ad1b7c2a60",
+    "sku": "SKU-BEKCWC8V",
+    "name": "Flat Latex White (Davies) — 4L",
+    "unit": "gal",
+    "price": "740.00",
+    "daily_forecast": "0.6"
+  },
+  {
+    "product_id": "015f4fd1-0289-430d-b2e1-6ed45fdc66a5",
+    "sku": "SKU-K7CGW7YR",
+    "name": "Gloves",
+    "unit": "pair",
+    "price": "35.00",
+    "daily_forecast": "0.2666666666666666666666666667"
+  },
+  {
+    "product_id": "4ac9c670-2ee9-448a-9874-61e3979115cd",
+    "sku": "SKU-T9DMKH4A",
+    "name": "Konstrukt Permaplast — 16 Liters (Tin)",
+    "unit": "tin",
+    "price": "1500.00",
+    "daily_forecast": "0.1333333333333333333333333333"
+  },
+  {
+    "product_id": "559aeed4-962b-402d-b1d1-20f14c002b1b",
+    "sku": "SKU-TBLXLZCR",
+    "name": "Lacquer Sanding Sealer — 1 Liter",
+    "unit": "ltr",
+    "price": "295.00",
+    "daily_forecast": "0.06666666666666666666666666667"
+  },
+  {
+    "product_id": "0134c0e6-c9ea-496f-bd8a-fde33ed7065b",
+    "sku": "SKU-YFYVIHMF",
+    "name": "Lacquer Spot Putty — 1 Liter",
+    "unit": "ltr",
+    "price": "280.00",
+    "daily_forecast": "0.06666666666666666666666666667"
+  },
+  {
+    "product_id": "c1d9cf80-c008-4b36-896f-c796185f6e22",
+    "sku": "SKU-BZCBTFH6",
+    "name": "Lacquer Thinner (Bottle)",
+    "unit": "btl",
+    "price": "95.00",
+    "daily_forecast": "0.7333333333333333333333333333"
+  },
+  {
+    "product_id": "676b6eb7-8a64-42b9-b3a9-dce87907a062",
+    "sku": "SKU-T95VH7HQ",
+    "name": "Masking Tape 1\" (#1)",
+    "unit": "pcs",
+    "price": "50.00",
+    "daily_forecast": "0.2666666666666666666666666667"
+  },
+  {
+    "product_id": "a508e2ac-e484-44fc-b5ef-257e714be97f",
+    "sku": "SKU-N5WPB6AV",
+    "name": "Masking Tape 2\" (#2)",
+    "unit": "pcs",
+    "price": "75.00",
+    "daily_forecast": "0.2"
+  },
+  {
+    "product_id": "09051a95-def2-48f9-8bac-ae393ddc7087",
+    "sku": "SKU-WVA979U2",
+    "name": "Nation Fast Dry Enamel Maple — 1 Liter",
+    "unit": "ltr",
+    "price": "280.00",
+    "daily_forecast": "0.2"
+  },
+  {
+    "product_id": "faca6606-325e-4281-9760-013f1f6e0da1",
+    "sku": "SKU-E3E7MMKI",
+    "name": "Oil Wood Stain Maple — 1 Liter",
+    "unit": "ltr",
+    "price": "280.00",
+    "daily_forecast": "0.06666666666666666666666666667"
+  },
+  {
+    "product_id": "8f165a7e-8e87-472e-bd71-9cbf38e05e05",
+    "sku": "SKU-N8EAPTBP",
+    "name": "Paint Brush 1 1/2\" (1.5\")",
+    "unit": "pcs",
+    "price": "35.00",
+    "daily_forecast": "1.466666666666666666666666667"
+  },
+  {
+    "product_id": "ee703136-d9db-4cb2-8991-13dd8b5af707",
+    "sku": "SKU-2BC5JT9X",
+    "name": "Paint Brush 1\" (#1)",
+    "unit": "pcs",
+    "price": "25.00",
+    "daily_forecast": "1.2"
+  },
+  {
+    "product_id": "ae652f06-e10b-4a69-8b4b-afd8b395db3a",
+    "sku": "SKU-2FPDXCTB",
+    "name": "Paint Brush 1/2\"",
+    "unit": "pcs",
+    "price": "15.00",
+    "daily_forecast": "0.06666666666666666666666666667"
+  },
+  {
+    "product_id": "267a7e5e-f4c2-474c-9a13-88f62e58b079",
+    "sku": "SKU-J27XBB8H",
+    "name": "Paint Brush 2 1/2\" (#2.5)",
+    "unit": "pcs",
+    "price": "50.00",
+    "daily_forecast": "0.06666666666666666666666666667"
+  },
+  {
+    "product_id": "2ee214f5-2d3a-4a76-baf6-896c0e622bea",
+    "sku": "SKU-2PHVP5DB",
+    "name": "Paint Brush 2\" (#2)",
+    "unit": "pcs",
+    "price": "50.00",
+    "daily_forecast": "2.466666666666666666666666667"
+  },
+  {
+    "product_id": "0906edc6-0786-4965-876c-38a6614e5523",
+    "sku": "SKU-QC0KC9LV",
+    "name": "Paint Brush 3\" (#3)",
+    "unit": "pcs",
+    "price": "80.00",
+    "daily_forecast": "0.2666666666666666666666666667"
+  },
+  {
+    "product_id": "c52ac4b7-6490-4aaa-96fe-624c7d52ce7c",
+    "sku": "SKU-BSOYVG0F",
+    "name": "Paint Brush 4\"",
+    "unit": "pcs",
+    "price": "100.00",
+    "daily_forecast": "0.2666666666666666666666666667"
+  },
+  {
+    "product_id": "28708fcc-313d-472f-b1bf-54cd221ad8d3",
+    "sku": "SKU-5YIU1Z6V",
+    "name": "Paint Roller 4\"",
+    "unit": "pcs",
+    "price": "60.00",
+    "daily_forecast": "3.2"
+  },
+  {
+    "product_id": "33baa7c0-70fa-4e21-bf94-034046664bf6",
+    "sku": "SKU-PFR52K6O",
+    "name": "Paint Roller 7\"",
+    "unit": "pcs",
+    "price": "95.00",
+    "daily_forecast": "1.466666666666666666666666667"
+  },
+  {
+    "product_id": "563376af-7047-47ad-be69-19c46209f961",
+    "sku": "SKU-PRUBB905",
+    "name": "Paint Thinner (Bottle)",
+    "unit": "btl",
+    "price": "95.00",
+    "daily_forecast": "1.733333333333333333333333333"
+  },
+  {
+    "product_id": "e06eb745-168e-4a7a-9731-025e61968d7d",
+    "sku": "SKU-3DB2712C",
+    "name": "PAINT TIMPLA",
+    "unit": "gal",
+    "price": "890.00",
+    "daily_forecast": "0.8928571428571428571428571429"
+  },
+  {
+    "product_id": "c90b84ae-b4ea-42d4-92b9-a0e40f4431dc",
+    "sku": "SKU-VK8WB5NR",
+    "name": "Paint Tray",
+    "unit": "pcs",
+    "price": "70.00",
+    "daily_forecast": "0.2"
+  },
+  {
+    "product_id": "bf8fa41e-cb16-47ec-9693-995d675bfc58",
+    "sku": "SKU-0JTQ3AOG",
+    "name": "Palita (Putty Knife / Scraper)",
+    "unit": "pcs",
+    "price": "80.00",
+    "daily_forecast": "0.5333333333333333333333333333"
+  },
+  {
+    "product_id": "f6bae815-c30a-42ad-8321-6f9ba11165a1",
+    "sku": "SKU-K9EIBJZ7",
+    "name": "Permacoat Flat Latex Flat Black — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "740.00",
+    "daily_forecast": "0.06666666666666666666666666667"
+  },
+  {
+    "product_id": "bea2f618-7b97-4e19-83b7-393714527026",
+    "sku": "SKU-ZEQQ1IKR",
+    "name": "Permacoat Flat Latex White — 1 Liter",
+    "unit": "ltr",
+    "price": "220.00",
+    "daily_forecast": "0.4666666666666666666666666667"
+  },
+  {
+    "product_id": "b10d1877-7fa3-4b04-bd03-84f806a443fe",
+    "sku": "SKU-U1UH6SHS",
+    "name": "Permacoat Flat Latex White — 16 Liters (Tin)",
+    "unit": "tin",
+    "price": "2800.00",
+    "daily_forecast": "0.2666666666666666666666666667"
+  },
+  {
+    "product_id": "78cdbacb-fea9-4c60-b7b6-f37979d929fe",
+    "sku": "SKU-ZQW0N6JY",
+    "name": "Permacoat Flat Latex White — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "590.00",
+    "daily_forecast": "0.2"
+  },
+  {
+    "product_id": "9d943817-0695-4fb0-b488-b1fa19da1b40",
+    "sku": "SKU-QESACYES",
+    "name": "Permacoat Gloss Latex White — 1 Liter",
+    "unit": "ltr",
+    "price": "240.00",
+    "daily_forecast": "0.1333333333333333333333333333"
+  },
+  {
+    "product_id": "492b855b-62a7-43ed-b6c4-66b17efc65b5",
+    "sku": "SKU-FL99WNE0",
+    "name": "Permacoat Gloss Latex White — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "820.00",
+    "daily_forecast": "0.3333333333333333333333333333"
+  },
+  {
+    "product_id": "a9a79a4c-4456-4db2-a4d5-a72bf7aa72bf",
+    "sku": "SKU-HEE73NUQ",
+    "name": "Permacoat Semi-Gloss Latex White — 1 Liter",
+    "unit": "ltr",
+    "price": "255.00",
+    "daily_forecast": "0.1333333333333333333333333333"
+  },
+  {
+    "product_id": "0124c9b3-328a-4f0c-8280-ce24d0136b5d",
+    "sku": "SKU-H396UFFN",
+    "name": "Permacoat Semi-Gloss Latex White — 16 Liters (Tin)",
+    "unit": "tin",
+    "price": "3200.00",
+    "daily_forecast": "0.1333333333333333333333333333"
+  },
+  {
+    "product_id": "1440a219-9924-4e2e-ae3f-493f5f960c74",
+    "sku": "SKU-4TSJOYR4",
+    "name": "Permacoat Semi-Gloss Latex White — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "820.00",
+    "daily_forecast": "0.6"
+  },
+  {
+    "product_id": "787882eb-3a4d-42b1-99ce-f19b08864562",
+    "sku": "SKU-D5HSPWB2",
+    "name": "Plexibond Waterproofing — 16 Liters (Tin)",
+    "unit": "tin",
+    "price": "3400.00",
+    "daily_forecast": "0.2666666666666666666666666667"
+  },
+  {
+    "product_id": "93a28848-d424-43ef-b5ae-948fbf6a2938",
+    "sku": "SKU-GHAQIJEB",
+    "name": "Plexibond Waterproofing — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "890.00",
+    "daily_forecast": "0.8666666666666666666666666667"
+  },
+  {
+    "product_id": "05e3b697-56cb-42d4-93dc-daed61cd3b78",
+    "sku": "SKU-K4EN2TWB",
+    "name": "Polituff Polyester Body Filler — 1 Liter",
+    "unit": "ltr",
+    "price": "340.00",
+    "daily_forecast": "0.3333333333333333333333333333"
+  },
+  {
+    "product_id": "ebfcc7a0-76cf-4bbe-ae03-67666d8a621e",
+    "sku": "SKU-Q4EOF9HD",
+    "name": "QDE Black — 1 Liter",
+    "unit": "ltr",
+    "price": "280.00",
+    "daily_forecast": "0.4666666666666666666666666667"
+  },
+  {
+    "product_id": "b9bb45d5-735d-4536-be52-b845dd5f7673",
+    "sku": "SKU-M7L6K7RB",
+    "name": "QDE Black — 1/2 Liter",
+    "unit": "ltr",
+    "price": "100.00",
+    "daily_forecast": "0.1333333333333333333333333333"
+  },
+  {
+    "product_id": "9a4e68d0-67ee-430f-b5f6-47bcbecd40ea",
+    "sku": "SKU-QZCVBZ58",
+    "name": "QDE Black — 1/4 Liter",
+    "unit": "ltr",
+    "price": "60.00",
+    "daily_forecast": "0.06666666666666666666666666667"
+  },
+  {
+    "product_id": "ab3b29fc-9553-4bb4-9035-be5486a37e2f",
+    "sku": "SKU-YYUD961L",
+    "name": "QDE Black — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "890.00",
+    "daily_forecast": "0.2"
+  },
+  {
+    "product_id": "1fa5e7bb-8cb4-4c2d-95ae-9d1e4135a657",
+    "sku": "SKU-X2WH73H3",
+    "name": "QDE Blue — 1/4 Liter",
+    "unit": "ltr",
+    "price": "60.00",
+    "daily_forecast": "0.06666666666666666666666666667"
+  },
+  {
+    "product_id": "00b8625a-2c49-4631-837d-c3fe8fd4083d",
+    "sku": "SKU-LGUU4UFT",
+    "name": "QDE Caramel Brown — 1 Liter",
+    "unit": "ltr",
+    "price": "290.00",
+    "daily_forecast": "0.1333333333333333333333333333"
+  },
+  {
+    "product_id": "13115939-9dfb-4dd6-a79e-18f6b5e12098",
+    "sku": "SKU-9DZ74R08",
+    "name": "QDE Caterpillar Yellow — 1 Liter",
+    "unit": "ltr",
+    "price": "230.00",
+    "daily_forecast": "0.06666666666666666666666666667"
+  },
+  {
+    "product_id": "9702fd40-eda8-4f4d-a359-7f4a52271a1e",
+    "sku": "SKU-M4D5MCAH",
+    "name": "QDE Chocolate Brown — 1/2 Liter",
+    "unit": "ltr",
+    "price": "110.00",
+    "daily_forecast": "0.06666666666666666666666666667"
+  },
+  {
+    "product_id": "c503bc59-9ca7-43df-b1af-2f0beb63d974",
+    "sku": "SKU-AO32TS5M",
+    "name": "QDE Chocolate Brown — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "890.00",
+    "daily_forecast": "0.06666666666666666666666666667"
+  },
+  {
+    "product_id": "fd6dec56-4981-4372-89cb-5be5d894fa6a",
+    "sku": "SKU-H41CVQ8D",
+    "name": "QDE Delft Blue — 1 Liter",
+    "unit": "ltr",
+    "price": "295.00",
+    "daily_forecast": "0.06666666666666666666666666667"
+  },
+  {
+    "product_id": "1ee29c46-cd48-48bf-8298-3a060589b107",
+    "sku": "SKU-JPHBZT9Z",
+    "name": "QDE Gray — 1/2 Liter",
+    "unit": "ltr",
+    "price": "100.00",
+    "daily_forecast": "0.06666666666666666666666666667"
+  },
+  {
+    "product_id": "e2ca432a-1906-407a-89ab-76672ca1cdc9",
+    "sku": "SKU-JJP8PB3Y",
+    "name": "QDE Green — 1/4 Liter",
+    "unit": "ltr",
+    "price": "60.00",
+    "daily_forecast": "0.06666666666666666666666666667"
+  },
+  {
+    "product_id": "61bba1cc-88e0-40dc-a5ee-581a6bc4875d",
+    "sku": "SKU-ZW2E4UL1",
+    "name": "QDE Jade Green — 1 Liter",
+    "unit": "ltr",
+    "price": "280.00",
+    "daily_forecast": "0.06666666666666666666666666667"
+  },
+  {
+    "product_id": "144b97cc-5056-401c-a6e3-8422e5ad3586",
+    "sku": "SKU-GV2XRWCP",
+    "name": "QDE Medium Gray — 1 Liter",
+    "unit": "ltr",
+    "price": "350.00",
+    "daily_forecast": "0.1333333333333333333333333333"
+  },
+  {
+    "product_id": "2ba76c54-449f-4d03-94ff-0c51d77ee910",
+    "sku": "SKU-LHI6SYSI",
+    "name": "QDE Medium Gray — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "980.00",
+    "daily_forecast": "0.06666666666666666666666666667"
+  },
+  {
+    "product_id": "199c21cb-10d2-46ce-90aa-5bd090d10511",
+    "sku": "SKU-S8JJ2B32",
+    "name": "QDE White — 1 Liter",
+    "unit": "ltr",
+    "price": "295.00",
+    "daily_forecast": "0.6"
+  },
+  {
+    "product_id": "deca7bff-f0a3-48fd-a033-392f264b524d",
+    "sku": "SKU-997IX2G1",
+    "name": "QDE White — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "980.00",
+    "daily_forecast": "0.6"
+  },
+  {
+    "product_id": "e67a9a19-9505-4f9b-af63-810f09e2d278",
+    "sku": "SKU-VE7ROEH3",
+    "name": "QDE White — Pint",
+    "unit": "pcs",
+    "price": "165.00",
+    "daily_forecast": "0.06666666666666666666666666667"
+  },
+  {
+    "product_id": "23523b2d-5f11-48d3-87a7-46cbf7258667",
+    "sku": "SKU-YTNNFG5P",
+    "name": "QDE Yellow — 1/4 Liter",
+    "unit": "ltr",
+    "price": "100.00",
+    "daily_forecast": "0.06666666666666666666666666667"
+  },
+  {
+    "product_id": "7f392d3e-cde1-4926-8f08-464ce660344e",
+    "sku": "SKU-9K325C4C",
+    "name": "Rain or Shine Ash Gray / Smoke Gray — 4L",
+    "unit": "gal",
+    "price": "850.00",
+    "daily_forecast": "0.2"
+  },
+  {
+    "product_id": "4f838de4-6f91-462b-a654-220e3498b3e1",
+    "sku": "SKU-JFSLAFRR",
+    "name": "Rain or Shine Ivory — 4L",
+    "unit": "gal",
+    "price": "890.00",
+    "daily_forecast": "0.06666666666666666666666666667"
+  },
+  {
+    "product_id": "e8b127fc-b82d-430f-a387-529fee95e2a2",
+    "sku": "SKU-M4X2EWS1",
+    "name": "Rain or Shine Tulle White — 16L",
+    "unit": "tin",
+    "price": "2980.00",
+    "daily_forecast": "0.2"
+  },
+  {
+    "product_id": "a9533c3b-f2b7-4eb4-b4ca-55dfe92f86f6",
+    "sku": "SKU-C9ZP7YN1",
+    "name": "Red Oxide Metal Primer — 1 Liter",
+    "unit": "ltr",
+    "price": "230.00",
+    "daily_forecast": "0.1666666666666666666666666667"
+  },
+  {
+    "product_id": "e0cf902b-510f-4bfc-b815-99926fb2cdb3",
+    "sku": "SKU-5LY551N0",
+    "name": "Red Oxide Metal Primer — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "740.00",
+    "daily_forecast": "0.1333333333333333333333333333"
+  },
+  {
+    "product_id": "46edf089-af20-4d05-92df-a13ee019ef1e",
+    "sku": "SKU-PYYE7K6Q",
+    "name": "Roofgard Baguio Green — 16 Liters (Tin)",
+    "unit": "tin",
+    "price": "3000.00",
+    "daily_forecast": "0.1333333333333333333333333333"
+  },
+  {
+    "product_id": "c6258b07-5c3c-4acb-be29-75073427acde",
+    "sku": "SKU-JO7X45WE",
+    "name": "Roofgard Baguio Green — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "830.00",
+    "daily_forecast": "0.1333333333333333333333333333"
+  },
+  {
+    "product_id": "6d4d1d1e-814f-45ae-8610-27ff182977cb",
+    "sku": "SKU-OFJSGKP6",
+    "name": "Roofgard Chocolate Brown — 1 Liter",
+    "unit": "ltr",
+    "price": "280.00",
+    "daily_forecast": "0.1333333333333333333333333333"
+  },
+  {
+    "product_id": "c626f019-ac7e-47d6-ae7e-1aae3297732c",
+    "sku": "SKU-XDFFCO1D",
+    "name": "Roofgard Pacific Blue — 16 Liters (Tin)",
+    "unit": "tin",
+    "price": "3050.00",
+    "daily_forecast": "0.06666666666666666666666666667"
+  },
+  {
+    "product_id": "8467d921-75d2-4b7a-a8c9-338d1acce6de",
+    "sku": "SKU-U8SCC2CL",
+    "name": "Roofgard Spanish Red — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "750.00",
+    "daily_forecast": "0.4333333333333333333333333333"
+  },
+  {
+    "product_id": "ee4a7e03-8264-4f99-a816-fd1e918f0439",
+    "sku": "SKU-LIOA4WWZ",
+    "name": "Sandpaper (Liha) #100",
+    "unit": "pcs",
+    "price": "20.00",
+    "daily_forecast": "1.333333333333333333333333333"
+  },
+  {
+    "product_id": "1fb3a2d8-367a-40e9-828d-29115560a0df",
+    "sku": "SKU-3N09KR52",
+    "name": "Sandpaper (Liha) #120 (Roll / Meter)",
+    "unit": "mtr",
+    "price": "280.00",
+    "daily_forecast": "0.1666666666666666666666666667"
+  },
+  {
+    "product_id": "1afb0daa-b845-4f86-b917-9deb1fb3e174",
+    "sku": "SKU-M1GFWMM2",
+    "name": "Sandpaper (Liha) #120 (Sheet)",
+    "unit": "pcs",
+    "price": "20.00",
+    "daily_forecast": "2.266666666666666666666666667"
+  },
+  {
+    "product_id": "88ac0629-88a1-4dbc-85c1-23f3d8722498",
+    "sku": "SKU-2J9HQERF",
+    "name": "Sandpaper (Liha) #240",
+    "unit": "pcs",
+    "price": "20.00",
+    "daily_forecast": "0.3333333333333333333333333333"
+  },
+  {
+    "product_id": "2210e80b-dfff-4511-84d3-1b8e6032457f",
+    "sku": "SKU-JUN9LQRD",
+    "name": "School Board Paint — 1 Liter",
+    "unit": "ltr",
+    "price": "295.00",
+    "daily_forecast": "0.06666666666666666666666666667"
+  },
+  {
+    "product_id": "d0fc0dff-0004-4513-80cc-df632c5b0129",
+    "sku": "SKU-PM78DIDB",
+    "name": "Skimcoat",
+    "unit": "kilo",
+    "price": "40.00",
+    "daily_forecast": "1.8"
+  },
+  {
+    "product_id": "2c64fb71-ce78-4294-907c-1919b1f3e522",
+    "sku": "SKU-K5B3KAJC",
+    "name": "Spray Paint — Gray",
+    "unit": "pcs",
+    "price": "140.00",
+    "daily_forecast": "0.06666666666666666666666666667"
+  },
+  {
+    "product_id": "1cb9919c-9930-4c90-b714-7e2d34199f0d",
+    "sku": "SKU-KWZNQGFA",
+    "name": "Spray Paint — Red",
+    "unit": "pcs",
+    "price": "180.00",
+    "daily_forecast": "0.06666666666666666666666666667"
+  },
+  {
+    "product_id": "2aa84c4d-cbff-4dd6-8b29-2f55d562da24",
+    "sku": "SKU-5ARF2Y3G",
+    "name": "Spray Paint (Standard / Bosny)",
+    "unit": "pcs",
+    "price": "130.00",
+    "daily_forecast": "0.1333333333333333333333333333"
+  },
+  {
+    "product_id": "44a35c12-e97a-4a57-b5de-c4a4829fc61f",
+    "sku": "SKU-U8QFQZDR",
+    "name": "Steel Brush",
+    "unit": "pcs",
+    "price": "70.00",
+    "daily_forecast": "0.06666666666666666666666666667"
+  },
+  {
+    "product_id": "4b53d743-065d-4afe-a8f2-fd32ea83a79b",
+    "sku": "SKU-PJ8LBHBB",
+    "name": "Stick Well Adhesive",
+    "unit": "pack",
+    "price": "85.00",
+    "daily_forecast": "0.2"
+  },
+  {
+    "product_id": "c072c82e-d5cb-4ac3-b0ae-a3dd9eec37c4",
+    "sku": "SKU-8JPD4H57",
+    "name": "Sun & Rain / Rain or Shine Terra Cotta — 4L",
+    "unit": "gal",
+    "price": "960.00",
+    "daily_forecast": "0.06666666666666666666666666667"
+  },
+  {
+    "product_id": "4bacff8b-1e0d-433a-8eb6-98a1e67c49db",
+    "sku": "SKU-E4BDZSUV",
+    "name": "Sun & Rain Cream Surprise — 4L",
+    "unit": "gal",
+    "price": "890.00",
+    "daily_forecast": "0.1333333333333333333333333333"
+  },
+  {
+    "product_id": "32791ade-a4cd-49eb-b24c-72d9dac60198",
+    "sku": "SKU-ECKYZES4",
+    "name": "Tile Adhesive (incl. ABC)",
+    "unit": "pcs",
+    "price": "290.00",
+    "daily_forecast": "0.2666666666666666666666666667"
+  },
+  {
+    "product_id": "b458b978-e694-4804-91ea-d21cb60abff2",
+    "sku": "SKU-WLS8T0RB",
+    "name": "Tile Grout",
+    "unit": "kilo",
+    "price": "120.00",
+    "daily_forecast": "0.06666666666666666666666666667"
+  },
+  {
+    "product_id": "5cd56bc9-751e-4f67-98a3-54bdbf71e12f",
+    "sku": "SKU-B7733VFS",
+    "name": "Titan Superflex Tinge of Gray — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "890.00",
+    "daily_forecast": "0.06666666666666666666666666667"
+  },
+  {
+    "product_id": "066541e9-c5a8-4172-80b2-74db23df95aa",
+    "sku": "SKU-KXQJYLFR",
+    "name": "Titan Superflex Tulle White — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "890.00",
+    "daily_forecast": "0.2"
+  },
+  {
+    "product_id": "7600cb9b-cd97-4d67-b2e3-0a70493ee653",
+    "sku": "SKU-KGWA8VHG",
+    "name": "Woolmax Paint Roller",
+    "unit": "pcs",
+    "price": "70.00",
+    "daily_forecast": "0.5333333333333333333333333333"
+  }
+]

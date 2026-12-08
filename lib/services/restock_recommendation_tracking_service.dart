@@ -1,5 +1,8 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter_dotenv/flutter_dotenv.dart';
+
 import '../logic/inventory_approval.dart';
 import 'forecasting_api_service.dart';
 
@@ -51,6 +54,25 @@ class RestockRecommendationTrackingCoordinator {
 
   final ForecastingApiService api;
 
+  static bool _location1Simulation(String locationId) {
+    const simulationDate = String.fromEnvironment('INVENTORY_SIMULATION_BUSINESS_DATE');
+    return kDebugMode && kIsWeb && simulationDate == '2025-09-11' &&
+        const {'http://127.0.0.1:8780', 'http://localhost:8780',
+          'http://127.0.0.1:8781', 'http://localhost:8781'}
+            .contains(Uri.base.origin) &&
+        locationId == '5720f8c6-63e4-4422-924c-f12e096dcebb' &&
+        dotenv.env['SUPABASE_URL']?.trim().replaceFirst(RegExp(r'/+$'), '') ==
+            'https://skhguhocqjdhtsplncri.supabase.co';
+  }
+
+  static String _businessDate(String locationId) {
+    if (_location1Simulation(locationId)) return '2025-09-11';
+    final today = DateTime.now().toUtc().add(const Duration(hours: 8));
+    return '${today.year.toString().padLeft(4, '0')}-'
+        '${today.month.toString().padLeft(2, '0')}-'
+        '${today.day.toString().padLeft(2, '0')}';
+  }
+
   Future<AutomaticRestockTrackingResult> approveAndTrack({
     required InventoryApprovalRequest request,
     required String locationId,
@@ -95,11 +117,7 @@ class RestockRecommendationTrackingCoordinator {
           'Current saved LightGBM evidence is unavailable.');
       }
       final analysis = saved.analysis!;
-      final businessDate = DateTime.now().toUtc().add(
-        const Duration(hours: 8));
-      final today = '${businessDate.year.toString().padLeft(4, '0')}-'
-          '${businessDate.month.toString().padLeft(2, '0')}-'
-          '${businessDate.day.toString().padLeft(2, '0')}';
+      final today = _businessDate(locationId);
       if (analysis.authorizedLocationId != locationId ||
           analysis.product.locationId != locationId ||
           analysis.product.productId != request.productId ||
@@ -124,6 +142,11 @@ class RestockRecommendationTrackingCoordinator {
       onStage?.call('Saving recommendation snapshot');
       final snapshotTimer = Stopwatch()..start();
       try {
+        final simulation = _location1Simulation(locationId);
+        final resultId = saved.snapshot!['result_id']?.toString();
+        if (simulation && (resultId == null || resultId.isEmpty)) {
+          throw const ForecastApiException('Saved forecast result ID is unavailable.');
+        }
         snapshot = await api.saveRecommendationSnapshot(
           productId: request.productId,
           locationId: locationId,
@@ -131,6 +154,9 @@ class RestockRecommendationTrackingCoordinator {
           // Approval request IDs are UUIDs and remain stable across retries.
           requestId: request.id,
           analysis: analysis,
+          forecastResultId: simulation ? resultId : null,
+          simulationForecastGeneratedAt: simulation
+              ? analysis.forecast.sourceDataAsOf : null,
         );
       } finally {
         onStageDuration?.call('snapshot_save', snapshotTimer.elapsedMilliseconds);

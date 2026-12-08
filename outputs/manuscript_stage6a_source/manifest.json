@@ -1,0 +1,24 @@
+{
+  "days": 731,
+  "evaluation_origins": [
+    "2025-08-13",
+    "2025-10-08",
+    "2025-12-03"
+  ],
+  "first_date": "2024-01-01",
+  "forecast_horizon_days": 28,
+  "holdout_rows": 28000,
+  "holdout_sha256": "b596e346a9545ff2853a24ccd6b66c3cb0b5a92df44abd7065d178398a1baea9",
+  "last_date": "2025-12-31",
+  "locations": 2,
+  "note": "Original deterministic generator output; no quantities altered. Holdout must remain inaccessible until forecasts are saved.",
+  "policies_sha256": "79dfb437fb1df1c15e645ca3c22c76882b9e064d437abb766424b0ba0fa23c3c",
+  "products": 100,
+  "provenance": "synthetic_stage6a",
+  "records": 146200,
+  "seed": 2606,
+  "series": 200,
+  "source": "forecasting_backend.app.simulation.generator.SyntheticHardwareStoreGenerator",
+  "training_rows": 118200,
+  "training_sha256": "7d0c35e3240f88f498caa385000de4a1b5b51e16a7efe313a304913d7e1e7db5"
+}

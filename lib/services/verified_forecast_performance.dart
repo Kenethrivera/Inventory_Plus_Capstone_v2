@@ -103,10 +103,20 @@ class VerifiedForecastPerformance {
         timezone = _text(json['business_timezone']),
         limitations = List<String>.unmodifiable(_list(json['limitations']).map(_text)),
         records = List<VerifiedForecastRecord>.unmodifiable(_list(json['items']).map((v) => VerifiedForecastRecord.fromJson(_map(v)))),
-        summaries = List<VerifiedForecastSummary>.unmodifiable(_list(json['summaries']).map((v) => VerifiedForecastSummary.fromJson(_map(v)))) {
+        summaries = List<VerifiedForecastSummary>.unmodifiable(_list(json['summaries']).map((v) => VerifiedForecastSummary.fromJson(_map(v)))),
+        totalItems = json['total_items'] == null ? _list(json['items']).length : _int(json['total_items']),
+        page = json['page'] == null ? 1 : _int(json['page']),
+        pageSize = json['page_size'] == null ? 20 : _int(json['page_size']),
+        productCount = json['product_count'] == null ? 1 : _int(json['product_count']),
+        completed14 = json['completed_14'] == null ? 0 : _int(json['completed_14']),
+        completed28 = json['completed_28'] == null ? 0 : _int(json['completed_28']),
+        storeWide = json['scope'] == 'store_saved_daily_forecasts' {
     if (json['schema_version'] != 'forecast-performance-v2' || json['read_only'] != true ||
         timezone != 'Asia/Manila' || !const {'operational', 'simulation'}.contains(classification) ||
-        records.length > 16 || records.map((r) => r.id).toSet().length != records.length ||
+        records.length > (storeWide ? pageSize : 16) ||
+        totalItems < records.length || page < 1 || pageSize < 1 || pageSize > 50 || productCount < 0 ||
+        completed14 < 0 || completed28 < 0 || completed14 > totalItems || completed28 > totalItems ||
+        records.map((r) => r.id).toSet().length != records.length ||
         records.any((r) => r.salesClassification != classification)) {
       throw const FormatException('Invalid forecast performance response');
     }
@@ -115,8 +125,11 @@ class VerifiedForecastPerformance {
   final List<String> limitations;
   final List<VerifiedForecastRecord> records;
   final List<VerifiedForecastSummary> summaries;
-  void verifyScope(String location, String product) {
-    if (records.any((r) => r.locationId != location || r.productId != product)) {
+  final int totalItems, page, pageSize, productCount, completed14, completed28;
+  final bool storeWide;
+  void verifyScope(String location, String? product) {
+    if (records.any((r) => r.locationId != location ||
+        (product != null && r.productId != product)) || (product == null) != storeWide) {
       throw const FormatException('Forecast performance scope mismatch');
     }
   }
@@ -130,7 +143,7 @@ class VerifiedForecastSummary {
         provenance = _text(json['training_provenance']), horizon = _int(json['horizon_days']),
         count = _int(json['evaluation_count']), dailyWape = _number(json['daily_wape']),
         cumulativeWape = _number(json['cumulative_wape']), bias = _number(json['signed_bias']) {
-    if (!const {14, 28}.contains(horizon) || count < 1 || count > 16 ||
+    if (!const {14, 28}.contains(horizon) || count < 1 ||
         (dailyWape != null && dailyWape! < 0) || (cumulativeWape != null && cumulativeWape! < 0)) {
       throw const FormatException('Invalid accuracy summary');
     }

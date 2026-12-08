@@ -199,28 +199,20 @@ class SupabaseRecommendationPersistenceAdapter(RecommendationPersistenceAdapter)
     ) -> Mapping[str, object]:
         payload = self._client.call_rpc(
             "save_forecast_recommendation_snapshot_v1",
-            {
-                "p_session_token": session_token,
-                "p_request_id": str(request_id),
-                "p_product_id": snapshot.product_id,
-                "p_forecast_model": snapshot.forecast_model,
-                "p_forecast_version": snapshot.forecast_version,
-                "p_training_history_days": snapshot.training_history_days,
-                "p_experimental_model": snapshot.experimental_model,
-                "p_forecast_generated_at": snapshot.forecast_generated_at.isoformat(),
-                "p_forecast_source_data_as_of": (
-                    snapshot.forecast_source_data_as_of.isoformat()
-                ),
-                "p_planning_horizon_days": snapshot.planning_horizon_days,
-                "p_forecast_period_start": snapshot.forecast_period_start.isoformat(),
-                "p_forecast_period_end": snapshot.forecast_period_end.isoformat(),
-                "p_predicted_demand": str(snapshot.predicted_demand),
-                "p_available_inventory": str(snapshot.available_inventory),
-                "p_inventory_unit": snapshot.inventory_unit,
-                "p_assumptions": list(snapshot.assumptions),
-            },
+            _snapshot_rpc_payload(session_token, request_id, snapshot),
         )
         return _mapping_payload(payload, "save recommendation")
+
+    def save_simulation_snapshot(
+        self, *, session_token: str, request_id: UUID, result_id: UUID,
+        snapshot: TrustedRecommendationSnapshot,
+    ) -> Mapping[str, object]:
+        params = _snapshot_rpc_payload(session_token, request_id, snapshot)
+        params["p_result_id"] = str(result_id)
+        payload = self._client.call_rpc(
+            "save_forecast_recommendation_snapshot_stage6a_v1", params,
+        )
+        return _mapping_payload(payload, "save simulation recommendation")
 
     def match_receipt(
         self,
@@ -309,6 +301,29 @@ class SupabaseRecommendationTrackingReader:
         )
 
 
+def _snapshot_rpc_payload(
+    session_token: str, request_id: UUID, snapshot: TrustedRecommendationSnapshot,
+) -> dict[str, Any]:
+    return {
+        "p_session_token": session_token,
+        "p_request_id": str(request_id),
+        "p_product_id": snapshot.product_id,
+        "p_forecast_model": snapshot.forecast_model,
+        "p_forecast_version": snapshot.forecast_version,
+        "p_training_history_days": snapshot.training_history_days,
+        "p_experimental_model": snapshot.experimental_model,
+        "p_forecast_generated_at": snapshot.forecast_generated_at.isoformat(),
+        "p_forecast_source_data_as_of": snapshot.forecast_source_data_as_of.isoformat(),
+        "p_planning_horizon_days": snapshot.planning_horizon_days,
+        "p_forecast_period_start": snapshot.forecast_period_start.isoformat(),
+        "p_forecast_period_end": snapshot.forecast_period_end.isoformat(),
+        "p_predicted_demand": str(snapshot.predicted_demand),
+        "p_available_inventory": str(snapshot.available_inventory),
+        "p_inventory_unit": snapshot.inventory_unit,
+        "p_assumptions": list(snapshot.assumptions),
+    }
+
+
 def _mapping_payload(payload: Any, operation: str) -> Mapping[str, object]:
     if not isinstance(payload, Mapping):
         raise DataUnavailableError(
@@ -339,6 +354,9 @@ def _is_conflict(message: str) -> bool:
             "over_allocation",
             "allocation_exceeds",
             "inventory_snapshot_is_stale",
+            "saved_result_invalid_or_stale",
+            "saved_job_invalid_or_stale",
+            "forecast_revisions_stale",
         )
     )
 
@@ -357,6 +375,7 @@ def _is_validation_error(message: str) -> bool:
             "outside the active location",
             "only admin",
             "explicit_zero_receipt",
+            "pending_restock_required",
         )
     )
 

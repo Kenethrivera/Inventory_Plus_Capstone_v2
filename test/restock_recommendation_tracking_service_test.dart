@@ -223,9 +223,10 @@ class RecordingForecastApi implements ForecastingApiService {
 
   @override
   Future<ForecastPerformanceReport> loadForecastPerformance({
-    required String productId,
+    String? productId,
     required String locationId,
     required String sessionToken,
+    int page = 1,
   }) => throw UnsupportedError('not used');
 
   @override

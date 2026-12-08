@@ -6,7 +6,7 @@ invokes a forecasting model.
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Mapping
 
@@ -190,6 +190,8 @@ def current_stock_analysis(
         ),
         inventory=context.inventory,
     )
+    from app.simulation.business_clock import selected_business_date
+    simulation = selected_business_date() is not None
     recommendation_result = service._recommendations.recommend(
         forecast=DemandForecastSnapshot(
             forecasts=recommendation, generated_at=generated_at,
@@ -199,7 +201,8 @@ def current_stock_analysis(
         supplier=context.supplier,
         safety_stock=context.safety_stock,
         policy=context.policy,
-        recommendation_at=now,
+        recommendation_at=datetime.now(timezone.utc) if simulation else now,
+        source_reference_at=now if simulation else None,
         conversions=context.conversions,
         manual_demand=manual,
     )

@@ -1,0 +1,2862 @@
+[
+  {
+    "sku": "SKU-LLCYTB0J",
+    "name": "Acqua Epoxy Tulips — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "890.00",
+    "category": "Latex & Masonry Paints",
+    "manufacturer": "Boysen",
+    "model": "AE121",
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-6MO9SG19",
+    "name": "Acrylic Tinting Color — Blue (4 Ltr)",
+    "unit": "gal",
+    "price": "690.00",
+    "category": "Tinting Colors",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-077K04E1",
+    "name": "Acrytex Color Black — 4L",
+    "unit": "gal",
+    "price": "690.00",
+    "category": "Latex & Masonry Paints",
+    "manufacturer": "Boysen",
+    "model": null,
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-GUSYTGZ4",
+    "name": "Acrytex Primer — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "1150.00",
+    "category": "Primers & Sealers",
+    "manufacturer": "Boysen",
+    "model": "B-1705",
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-1GRYSP1Y",
+    "name": "Acrytex Reducer — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "740.00",
+    "category": "Thinners & Reducers",
+    "manufacturer": "Boysen",
+    "model": "B-1750",
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-I3DK3G3I",
+    "name": "Acrytex Tile Red — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "1800.00",
+    "category": "Latex & Masonry Paints",
+    "manufacturer": "Boysen",
+    "model": null,
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-ZWIERMID",
+    "name": "Acrytex Tinting Color — Burnt Umber (1/4 Ltr)",
+    "unit": "ltr",
+    "price": "110.00",
+    "category": "Tinting Colors",
+    "manufacturer": "Boysen",
+    "model": null,
+    "product_size": "1/4 ltr"
+  },
+  {
+    "sku": "SKU-BI1WFBN3",
+    "name": "Acrytex Tinting Color — Raw Sienna (1/2)",
+    "unit": "ltr",
+    "price": "280.00",
+    "category": "Tinting Colors",
+    "manufacturer": "Boysen",
+    "model": null,
+    "product_size": "1/2 ltr"
+  },
+  {
+    "sku": "SKU-JIEVO1E0",
+    "name": "Acrytex Tinting Color — Raw Sienna (1/4 Ltr)",
+    "unit": "ltr",
+    "price": "110.00",
+    "category": "Tinting Colors",
+    "manufacturer": "Boysen",
+    "model": null,
+    "product_size": "1/4 ltr"
+  },
+  {
+    "sku": "SKU-DPS5IL28",
+    "name": "Acrytex Tinting Color — Venetian Red (1/4 Ltr)",
+    "unit": "ltr",
+    "price": "110.00",
+    "category": "Tinting Colors",
+    "manufacturer": "Boysen",
+    "model": null,
+    "product_size": "1/4 ltr"
+  },
+  {
+    "sku": "SKU-R2SMC8A5",
+    "name": "Alkyd Traffic Paint White — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "1150.00",
+    "category": "Latex & Masonry Paints",
+    "manufacturer": "Boysen",
+    "model": "B-1901",
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-12JAGO4B",
+    "name": "Alkyd Traffic Paint Yellow — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "1350.00",
+    "category": "Latex & Masonry Paints",
+    "manufacturer": "Boysen",
+    "model": "B-1961",
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-S3ZIH5Y1",
+    "name": "Aluminum Silver Enamel — 1 Liter",
+    "unit": "ltr",
+    "price": "295.00",
+    "category": "Enamel Paints",
+    "manufacturer": "Boysen",
+    "model": null,
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-G2T3GNBG",
+    "name": "Automotive Lacquer Black — 1 Liter",
+    "unit": "ltr",
+    "price": "390.00",
+    "category": "Automotive & Wood Finishes",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-URFVKC7S",
+    "name": "Automotive Lacquer White — 1 Liter",
+    "unit": "ltr",
+    "price": "450.00",
+    "category": "Automotive & Wood Finishes",
+    "manufacturer": "Boysen",
+    "model": "B-1300",
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-XDKGR6Q4",
+    "name": "Automotive Lacquer White — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "1450.00",
+    "category": "Automotive & Wood Finishes",
+    "manufacturer": "Boysen",
+    "model": "B-1300",
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-QHD5TV8D",
+    "name": "Automotive Raw Sienna — 1 Liter",
+    "unit": "ltr",
+    "price": "450.00",
+    "category": "Automotive & Wood Finishes",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-54B1889E",
+    "name": "Baby Roller",
+    "unit": "pcs",
+    "price": "70.00",
+    "category": "Painting Tools & Accessories",
+    "manufacturer": null,
+    "model": null,
+    "product_size": null
+  },
+  {
+    "sku": "SKU-S978RVMK",
+    "name": "Basahan (Rags)",
+    "unit": "kilo",
+    "price": "120.00",
+    "category": "Painting Tools & Accessories",
+    "manufacturer": null,
+    "model": null,
+    "product_size": null
+  },
+  {
+    "sku": "SKU-YWG3KMJK",
+    "name": "Blind Rivet",
+    "unit": "pcs",
+    "price": "0.75",
+    "category": "Tile & Construction Hardware",
+    "manufacturer": null,
+    "model": null,
+    "product_size": null
+  },
+  {
+    "sku": "SKU-8ZWICZ31",
+    "name": "Block Coat Primer — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "890.00",
+    "category": "Primers & Sealers",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-VYGOTITF",
+    "name": "Boral Plaster",
+    "unit": "kilo",
+    "price": "65.00",
+    "category": "Putty, Skim Coat & Waterproofing",
+    "manufacturer": "Boral",
+    "model": null,
+    "product_size": null
+  },
+  {
+    "sku": "SKU-X52CKSMN",
+    "name": "Boysen Flexibond — 1 Liter",
+    "unit": "ltr",
+    "price": "240.00",
+    "category": "Putty, Skim Coat & Waterproofing",
+    "manufacturer": "Boysen",
+    "model": null,
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-8309P52E",
+    "name": "Buildrite Waterproofing — 1 Liter",
+    "unit": "ltr",
+    "price": "340.00",
+    "category": "Putty, Skim Coat & Waterproofing",
+    "manufacturer": "Buildrite",
+    "model": null,
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-7XYB2YR1",
+    "name": "Bulb Socket — Plug-In Socket Adapter E27",
+    "unit": "pcs",
+    "price": "50.00",
+    "category": "Electrical Supplies",
+    "manufacturer": "Omni",
+    "model": "E27-601",
+    "product_size": "E27"
+  },
+  {
+    "sku": "SKU-INIJKWCI",
+    "name": "Bulb Socket — Weatherproof Hanging Rubber E27",
+    "unit": "pcs",
+    "price": "50.00",
+    "category": "Electrical Supplies",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "E27"
+  },
+  {
+    "sku": "SKU-AXGWRB12",
+    "name": "Bulb Socket Receptacle E27 — 2x2\" Surface Mount (Plastic)",
+    "unit": "pcs",
+    "price": "40.00",
+    "category": "Electrical Supplies",
+    "manufacturer": "Omni / Royu",
+    "model": null,
+    "product_size": "E27 (2x2 in)"
+  },
+  {
+    "sku": "SKU-0O2UWR1J",
+    "name": "Bulb Socket Receptacle E27 — 4x4\" Surface Mount (Plastic)",
+    "unit": "pcs",
+    "price": "55.00",
+    "category": "Electrical Supplies",
+    "manufacturer": "Omni / Royu",
+    "model": null,
+    "product_size": "E27 (4x4 in)"
+  },
+  {
+    "sku": "SKU-QUOR1HFA",
+    "name": "Bulb Socket Receptacle E27 — Porcelain / Ceramic",
+    "unit": "pcs",
+    "price": "60.00",
+    "category": "Electrical Supplies",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "E27"
+  },
+  {
+    "sku": "SKU-N4SWXTB3",
+    "name": "Clear Acrylic Emulsion — 1 Liter",
+    "unit": "ltr",
+    "price": "280.00",
+    "category": "Latex & Masonry Paints",
+    "manufacturer": "Boysen",
+    "model": "B-700",
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-GHPFHCXK",
+    "name": "Clear Acrylic Emulsion — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "820.00",
+    "category": "Latex & Masonry Paints",
+    "manufacturer": "Boysen",
+    "model": "B-700",
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-72UR2OH0",
+    "name": "Clear Gloss Lacquer — 1 Liter",
+    "unit": "ltr",
+    "price": "295.00",
+    "category": "Automotive & Wood Finishes",
+    "manufacturer": "Boysen",
+    "model": "B-1250",
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-WN9CW5ZH",
+    "name": "Clear Sealant",
+    "unit": "pcs",
+    "price": "220.00",
+    "category": "Putty, Skim Coat & Waterproofing",
+    "manufacturer": null,
+    "model": null,
+    "product_size": null
+  },
+  {
+    "sku": "SKU-3DB2712C",
+    "name": "Custom Paint",
+    "unit": "gal",
+    "price": "890.00",
+    "category": "Latex & Masonry Paints",
+    "manufacturer": null,
+    "model": null,
+    "product_size": null
+  },
+  {
+    "sku": "SKU-O42NWXBP",
+    "name": "Cutting Disc",
+    "unit": "pcs",
+    "price": "30.00",
+    "category": "Abrasives & Tapes",
+    "manufacturer": null,
+    "model": null,
+    "product_size": null
+  },
+  {
+    "sku": "SKU-XGBP76RQ",
+    "name": "Dead Flat Lacquer — 1 Liter",
+    "unit": "ltr",
+    "price": "295.00",
+    "category": "Automotive & Wood Finishes",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-F86KCKJQ",
+    "name": "Door Knob — Cylindrical Keyed Entry",
+    "unit": "pcs",
+    "price": "860.00",
+    "category": "Tile & Construction Hardware",
+    "manufacturer": "Yale",
+    "model": "VCA5127 US32D",
+    "product_size": "Standard"
+  },
+  {
+    "sku": "SKU-WQ8EY6H7",
+    "name": "Door Knob — Keyed Entry (Brandywine Series)",
+    "unit": "pcs",
+    "price": "435.00",
+    "category": "Tile & Construction Hardware",
+    "manufacturer": "Amerilock",
+    "model": "AL-578 AB",
+    "product_size": "Standard"
+  },
+  {
+    "sku": "SKU-IJ2UYX4Y",
+    "name": "Door Knob — Keyed Entry (Carolina Series)",
+    "unit": "pcs",
+    "price": "400.00",
+    "category": "Tile & Construction Hardware",
+    "manufacturer": "Amerilock",
+    "model": "AL-587 SSP",
+    "product_size": "Standard"
+  },
+  {
+    "sku": "SKU-V87V2R9T",
+    "name": "Door Knob — Keyed Entry (Tylo Series)",
+    "unit": "pcs",
+    "price": "295.00",
+    "category": "Tile & Construction Hardware",
+    "manufacturer": "Amerilock",
+    "model": "AL-588 SS",
+    "product_size": "Standard"
+  },
+  {
+    "sku": "SKU-VTP8U4KV",
+    "name": "Door Knob — Privacy / Bathroom (Tylo Series)",
+    "unit": "pcs",
+    "price": "280.00",
+    "category": "Tile & Construction Hardware",
+    "manufacturer": "Amerilock",
+    "model": "AL-588 P",
+    "product_size": "Standard"
+  },
+  {
+    "sku": "SKU-X4DYCO3A",
+    "name": "Door Knob — Tubular Entrance Keyed",
+    "unit": "pcs",
+    "price": "535.00",
+    "category": "Tile & Construction Hardware",
+    "manufacturer": "Corona",
+    "model": "CT-587 SS",
+    "product_size": "Standard"
+  },
+  {
+    "sku": "SKU-5TNNRLID",
+    "name": "Dreamcoat Gloss Latex White — 1 Liter",
+    "unit": "ltr",
+    "price": "180.00",
+    "category": "Latex & Masonry Paints",
+    "manufacturer": "DreamCoat",
+    "model": "N-1541",
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-SADGKW9B",
+    "name": "Dreamcoat Latex Paint White — 1 Liter",
+    "unit": "ltr",
+    "price": "140.00",
+    "category": "Latex & Masonry Paints",
+    "manufacturer": "DreamCoat",
+    "model": "N-1540",
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-6DN536SN",
+    "name": "Dreamcoat Latex Paint White — 16 Liters (Tin)",
+    "unit": "tin",
+    "price": "1500.00",
+    "category": "Latex & Masonry Paints",
+    "manufacturer": "DreamCoat",
+    "model": "N-1540",
+    "product_size": "16 ltr"
+  },
+  {
+    "sku": "SKU-XNRDWKSX",
+    "name": "Dyaryo (Newspaper)",
+    "unit": "kilo",
+    "price": "100.00",
+    "category": "Painting Tools & Accessories",
+    "manufacturer": null,
+    "model": null,
+    "product_size": null
+  },
+  {
+    "sku": "SKU-6AD31957",
+    "name": "Elasto Seal",
+    "unit": "pcs",
+    "price": "120.00",
+    "category": "Putty, Skim Coat & Waterproofing",
+    "manufacturer": null,
+    "model": null,
+    "product_size": null
+  },
+  {
+    "sku": "SKU-SP8KZ8O6",
+    "name": "Electrical Flat Cord — #14/2C",
+    "unit": "mtr",
+    "price": "65.00",
+    "category": "Electrical Supplies",
+    "manufacturer": null,
+    "model": "Flat #14/2C",
+    "product_size": "#14/2C"
+  },
+  {
+    "sku": "SKU-B0Z5ZR10",
+    "name": "Electrical Flat Cord — #16/2C",
+    "unit": "mtr",
+    "price": "50.00",
+    "category": "Electrical Supplies",
+    "manufacturer": null,
+    "model": "Flat #16/2C",
+    "product_size": "#16/2C"
+  },
+  {
+    "sku": "SKU-GZM8KVRV",
+    "name": "Electrical Flat Cord — #18/2C",
+    "unit": "mtr",
+    "price": "40.00",
+    "category": "Electrical Supplies",
+    "manufacturer": null,
+    "model": "Flat #18/2C",
+    "product_size": "#18/2C"
+  },
+  {
+    "sku": "SKU-H07W8A3S",
+    "name": "Electrical Tape — Big (19mm x 16m)",
+    "unit": "pcs",
+    "price": "60.00",
+    "category": "Abrasives & Tapes",
+    "manufacturer": "Armak / 3M",
+    "model": null,
+    "product_size": "Big (16m)"
+  },
+  {
+    "sku": "SKU-XPDBGJFY",
+    "name": "Electrical Tape — Small (19mm x 4m)",
+    "unit": "pcs",
+    "price": "35.00",
+    "category": "Abrasives & Tapes",
+    "manufacturer": "Armak / 3M",
+    "model": null,
+    "product_size": "Small (4m)"
+  },
+  {
+    "sku": "SKU-CTCUZ20L",
+    "name": "Electrical Wire Single Cord — #14 AWG",
+    "unit": "mtr",
+    "price": "40.00",
+    "category": "Electrical Supplies",
+    "manufacturer": null,
+    "model": "Single #14",
+    "product_size": "#14 AWG"
+  },
+  {
+    "sku": "SKU-42STTRMW",
+    "name": "Electrical Wire Single Cord — #16 AWG",
+    "unit": "mtr",
+    "price": "35.00",
+    "category": "Electrical Supplies",
+    "manufacturer": null,
+    "model": "Single #16",
+    "product_size": "#16 AWG"
+  },
+  {
+    "sku": "SKU-BDXJ61M2",
+    "name": "Electrical Wire THHN Stranded — 2.0 mm² (#14 AWG)",
+    "unit": "mtr",
+    "price": "45.00",
+    "category": "Electrical Supplies",
+    "manufacturer": null,
+    "model": "THHN #14",
+    "product_size": "2.0 mm² (#14)"
+  },
+  {
+    "sku": "SKU-SU9ZHX7U",
+    "name": "Electrical Wire THHN Stranded — 3.5 mm² (#12 AWG)",
+    "unit": "mtr",
+    "price": "60.00",
+    "category": "Electrical Supplies",
+    "manufacturer": null,
+    "model": "THHN #12",
+    "product_size": "3.5 mm² (#12)"
+  },
+  {
+    "sku": "SKU-69O10ONB",
+    "name": "Electrical Wire THHN Stranded — 5.5 mm² (#10 AWG)",
+    "unit": "mtr",
+    "price": "90.00",
+    "category": "Electrical Supplies",
+    "manufacturer": null,
+    "model": "THHN #10",
+    "product_size": "5.5 mm² (#10)"
+  },
+  {
+    "sku": "SKU-22KP1Y6A",
+    "name": "Electrical Wire THHN Stranded — 8.0 mm² (#8 AWG)",
+    "unit": "mtr",
+    "price": "130.00",
+    "category": "Electrical Supplies",
+    "manufacturer": null,
+    "model": "THHN #8",
+    "product_size": "8.0 mm² (#8)"
+  },
+  {
+    "sku": "SKU-5XLHLK8P",
+    "name": "Enamel Brown (Unspecified — Review)",
+    "unit": "ltr",
+    "price": "200.00",
+    "category": "Enamel Paints",
+    "manufacturer": null,
+    "model": null,
+    "product_size": null
+  },
+  {
+    "sku": "SKU-Y9LJNW9I",
+    "name": "Epoxy Catalyst — 1 Liter",
+    "unit": "ltr",
+    "price": "240.00",
+    "category": "Primers & Sealers",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-2JZ1Z300",
+    "name": "Epoxy Enamel Black — 1 Liter",
+    "unit": "ltr",
+    "price": "320.00",
+    "category": "Enamel Paints",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-XCOOGKOT",
+    "name": "Epoxy Non-Sag — 1 Liter",
+    "unit": "ltr",
+    "price": "850.00",
+    "category": "Putty, Skim Coat & Waterproofing",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-JU6LEI5T",
+    "name": "Epoxy Primer Black — 1 Liter",
+    "unit": "ltr",
+    "price": "420.00",
+    "category": "Primers & Sealers",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-0YCNL7HS",
+    "name": "Epoxy Primer Gray — 1 Liter",
+    "unit": "ltr",
+    "price": "340.00",
+    "category": "Primers & Sealers",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-7IDBG1GJ",
+    "name": "Epoxy Primer Gray — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "890.00",
+    "category": "Primers & Sealers",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-Y4A1B687",
+    "name": "Epoxy Primer White — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "1200.00",
+    "category": "Primers & Sealers",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-81ACD000",
+    "name": "Epoxy Reducer — 1 Liter",
+    "unit": "ltr",
+    "price": "320.00",
+    "category": "Thinners & Reducers",
+    "manufacturer": null,
+    "model": "B-55",
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-ZJFBPJLM",
+    "name": "Epoxy Reducer — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "740.00",
+    "category": "Thinners & Reducers",
+    "manufacturer": "Boysen",
+    "model": "B-55",
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-BWMHWTXU",
+    "name": "Extension Convenience Outlet — 2-Gang (Surface)",
+    "unit": "pcs",
+    "price": "75.00",
+    "category": "Electrical Supplies",
+    "manufacturer": "Omni / Royu",
+    "model": null,
+    "product_size": "2-Gang"
+  },
+  {
+    "sku": "SKU-7GMR9ZJW",
+    "name": "Extension Convenience Outlet — 3-Gang (Surface)",
+    "unit": "pcs",
+    "price": "105.00",
+    "category": "Electrical Supplies",
+    "manufacturer": "Omni / Royu",
+    "model": null,
+    "product_size": "3-Gang"
+  },
+  {
+    "sku": "SKU-328QBP3K",
+    "name": "Extension Convenience Outlet — 4-Gang (Surface)",
+    "unit": "pcs",
+    "price": "135.00",
+    "category": "Electrical Supplies",
+    "manufacturer": "Omni / Royu",
+    "model": null,
+    "product_size": "4-Gang"
+  },
+  {
+    "sku": "SKU-ZBJHSFV3",
+    "name": "Extension Cord Switch — Inline / Through-Cord Switch",
+    "unit": "pcs",
+    "price": "45.00",
+    "category": "Electrical Supplies",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "10A 250V"
+  },
+  {
+    "sku": "SKU-V8NQKFE6",
+    "name": "Extension Pole (Stick)",
+    "unit": "pcs",
+    "price": "490.00",
+    "category": "Painting Tools & Accessories",
+    "manufacturer": null,
+    "model": null,
+    "product_size": null
+  },
+  {
+    "sku": "SKU-13D15354",
+    "name": "Flat Latex Amber Rose — 16L",
+    "unit": "tin",
+    "price": "2200.00",
+    "category": "Latex & Masonry Paints",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "16 ltr"
+  },
+  {
+    "sku": "SKU-8FFC13A0",
+    "name": "Flat Latex Ivory — 1 Liter",
+    "unit": "ltr",
+    "price": "240.00",
+    "category": "Latex & Masonry Paints",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-BEKCWC8V",
+    "name": "Flat Latex White (Davies) — 4L",
+    "unit": "gal",
+    "price": "740.00",
+    "category": "Latex & Masonry Paints",
+    "manufacturer": "Davies",
+    "model": null,
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-U2ZF0OAF",
+    "name": "Flat Wall Enamel — 1 Liter",
+    "unit": "ltr",
+    "price": "280.00",
+    "category": "Enamel Paints",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-8VIVM4BW",
+    "name": "Flexible Electrical Conduit Hose (Orange) — 1\" (34mm)",
+    "unit": "mtr",
+    "price": "45.00",
+    "category": "Electrical Supplies",
+    "manufacturer": "Moldflex",
+    "model": "34mm",
+    "product_size": "1 in (34mm)"
+  },
+  {
+    "sku": "SKU-0Z6T5FMS",
+    "name": "Flexible Electrical Conduit Hose (Orange) — 1/2\" (20mm)",
+    "unit": "mtr",
+    "price": "30.00",
+    "category": "Electrical Supplies",
+    "manufacturer": "Moldflex",
+    "model": "20mm",
+    "product_size": "1/2 in (20mm)"
+  },
+  {
+    "sku": "SKU-BQHA13F5",
+    "name": "Flexible Electrical Conduit Hose (Orange) — 3/4\" (25mm)",
+    "unit": "mtr",
+    "price": "35.00",
+    "category": "Electrical Supplies",
+    "manufacturer": "Moldflex",
+    "model": "25mm",
+    "product_size": "3/4 in (25mm)"
+  },
+  {
+    "sku": "SKU-7XK1UU62",
+    "name": "G.I. Tie Wire — Gauge #16",
+    "unit": "kilo",
+    "price": "125.00",
+    "category": "Tile & Construction Hardware",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "Gauge #16"
+  },
+  {
+    "sku": "SKU-QMA5ECKL",
+    "name": "G.I. Wire — Gauge #12",
+    "unit": "kilo",
+    "price": "110.00",
+    "category": "Tile & Construction Hardware",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "Gauge #12"
+  },
+  {
+    "sku": "SKU-5AV8EO3Q",
+    "name": "G.I. Wire — Gauge #14",
+    "unit": "kilo",
+    "price": "120.00",
+    "category": "Tile & Construction Hardware",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "Gauge #14"
+  },
+  {
+    "sku": "SKU-ARXHDX9E",
+    "name": "G.I. Wire — Gauge #18",
+    "unit": "kilo",
+    "price": "135.00",
+    "category": "Tile & Construction Hardware",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "Gauge #18"
+  },
+  {
+    "sku": "SKU-YTT1QY1F",
+    "name": "Galfan Plain Sheet",
+    "unit": "pcs",
+    "price": "675.00",
+    "category": "Tile & Construction Hardware",
+    "manufacturer": "Galfan",
+    "model": null,
+    "product_size": null
+  },
+  {
+    "sku": "SKU-BBO0P7MP",
+    "name": "Gasa Tape (Mesh Tape)",
+    "unit": "pcs",
+    "price": "140.00",
+    "category": "Abrasives & Tapes",
+    "manufacturer": null,
+    "model": null,
+    "product_size": null
+  },
+  {
+    "sku": "SKU-QRP80PVF",
+    "name": "Gloss Black Enamel — 1/4 Liter",
+    "unit": "ltr",
+    "price": "100.00",
+    "category": "Enamel Paints",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "1/4 ltr"
+  },
+  {
+    "sku": "SKU-K7CGW7YR",
+    "name": "Gloves",
+    "unit": "pair",
+    "price": "35.00",
+    "category": "Painting Tools & Accessories",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "Standard"
+  },
+  {
+    "sku": "SKU-T9DMKH4A",
+    "name": "Konstrukt Permaplast — 16 Liters (Tin)",
+    "unit": "tin",
+    "price": "1500.00",
+    "category": "Putty, Skim Coat & Waterproofing",
+    "manufacturer": "Boysen",
+    "model": "K-201",
+    "product_size": "16 ltr"
+  },
+  {
+    "sku": "SKU-B66U6A83",
+    "name": "Lacquer / Epoxy Hardener (Big)",
+    "unit": "pcs",
+    "price": "250.00",
+    "category": "Automotive & Wood Finishes",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "Big"
+  },
+  {
+    "sku": "SKU-1371K9DF",
+    "name": "Lacquer Primer Surfacer — 1 Liter",
+    "unit": "ltr",
+    "price": "340.00",
+    "category": "Primers & Sealers",
+    "manufacturer": "Boysen",
+    "model": "B-305",
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-V2679HIR",
+    "name": "Lacquer Primer Surfacer — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "1390.00",
+    "category": "Primers & Sealers",
+    "manufacturer": "Boysen",
+    "model": "B-305",
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-1Q77ZRYJ",
+    "name": "Lacquer Putty — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "980.00",
+    "category": "Putty, Skim Coat & Waterproofing",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-TBLXLZCR",
+    "name": "Lacquer Sanding Sealer — 1 Liter",
+    "unit": "ltr",
+    "price": "295.00",
+    "category": "Primers & Sealers",
+    "manufacturer": "Boysen",
+    "model": "B-1254",
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-YFYVIHMF",
+    "name": "Lacquer Spot Putty — 1 Liter",
+    "unit": "ltr",
+    "price": "280.00",
+    "category": "Putty, Skim Coat & Waterproofing",
+    "manufacturer": "Boysen",
+    "model": "B-306",
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-BLTYRXE4",
+    "name": "Lacquer Spot Putty — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "1390.00",
+    "category": "Putty, Skim Coat & Waterproofing",
+    "manufacturer": "Boysen",
+    "model": "B-306",
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-B949A5DC",
+    "name": "Lacquer Thinner — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "720.00",
+    "category": "Thinners & Reducers",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-BZCBTFH6",
+    "name": "Lacquer Thinner (Bottle)",
+    "unit": "btl",
+    "price": "95.00",
+    "category": "Thinners & Reducers",
+    "manufacturer": "Boysen",
+    "model": "B-50",
+    "product_size": null
+  },
+  {
+    "sku": "SKU-DY6R5UOC",
+    "name": "Latex 601 Smoke Gray — 16L",
+    "unit": "tin",
+    "price": "3400.00",
+    "category": "Latex & Masonry Paints",
+    "manufacturer": null,
+    "model": "601",
+    "product_size": "16 ltr"
+  },
+  {
+    "sku": "SKU-K07G96I7",
+    "name": "Latex Dark Semi Gray — 16L",
+    "unit": "tin",
+    "price": "3400.00",
+    "category": "Latex & Masonry Paints",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "16 ltr"
+  },
+  {
+    "sku": "SKU-M5SRO4VH",
+    "name": "Latex Milk Tea (KIS) — 16L",
+    "unit": "tin",
+    "price": "3350.00",
+    "category": "Latex & Masonry Paints",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "16 ltr"
+  },
+  {
+    "sku": "SKU-O8WA43S8",
+    "name": "LED Light Bulb E27 — 12W (Daylight)",
+    "unit": "pcs",
+    "price": "155.00",
+    "category": "Electrical Supplies",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "12W (E27)"
+  },
+  {
+    "sku": "SKU-49K2WL3S",
+    "name": "LED Light Bulb E27 — 15W (Daylight)",
+    "unit": "pcs",
+    "price": "180.00",
+    "category": "Electrical Supplies",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "15W (E27)"
+  },
+  {
+    "sku": "SKU-7LCXDFX9",
+    "name": "LED Light Bulb E27 — 18W (Daylight)",
+    "unit": "pcs",
+    "price": "210.00",
+    "category": "Electrical Supplies",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "18W (E27)"
+  },
+  {
+    "sku": "SKU-T4U2YB79",
+    "name": "LED Light Bulb E27 — 3W (Daylight)",
+    "unit": "pcs",
+    "price": "80.00",
+    "category": "Electrical Supplies",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "3W (E27)"
+  },
+  {
+    "sku": "SKU-30R5QVSM",
+    "name": "LED Light Bulb E27 — 5W (Daylight)",
+    "unit": "pcs",
+    "price": "90.00",
+    "category": "Electrical Supplies",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "5W (E27)"
+  },
+  {
+    "sku": "SKU-QMPFGDVV",
+    "name": "LED Light Bulb E27 — 7W (Daylight)",
+    "unit": "pcs",
+    "price": "105.00",
+    "category": "Electrical Supplies",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "7W (E27)"
+  },
+  {
+    "sku": "SKU-T4V71HX4",
+    "name": "LED Light Bulb E27 — 9W (Daylight)",
+    "unit": "pcs",
+    "price": "130.00",
+    "category": "Electrical Supplies",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "9W (E27)"
+  },
+  {
+    "sku": "SKU-D0PC5F2I",
+    "name": "LED Light Bulb E27 — 9W (Warm White)",
+    "unit": "pcs",
+    "price": "135.00",
+    "category": "Electrical Supplies",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "9W (E27)"
+  },
+  {
+    "sku": "SKU-RVEZFWOO",
+    "name": "Lightning Dark Seal Gray — 16L",
+    "unit": "tin",
+    "price": "3400.00",
+    "category": "Latex & Masonry Paints",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "16 ltr"
+  },
+  {
+    "sku": "SKU-CGUNBXZG",
+    "name": "Male Plug — 2-Prong Flat (Standard)",
+    "unit": "pcs",
+    "price": "40.00",
+    "category": "Electrical Supplies",
+    "manufacturer": "Omni / Royu",
+    "model": null,
+    "product_size": "10A 250V"
+  },
+  {
+    "sku": "SKU-AW75ODGA",
+    "name": "Masking Tape 1 1/2\" (1.5\")",
+    "unit": "pcs",
+    "price": "60.00",
+    "category": "Abrasives & Tapes",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "1 1/2 in"
+  },
+  {
+    "sku": "SKU-T95VH7HQ",
+    "name": "Masking Tape 1\" (#1)",
+    "unit": "pcs",
+    "price": "50.00",
+    "category": "Abrasives & Tapes",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "1 in"
+  },
+  {
+    "sku": "SKU-N5WPB6AV",
+    "name": "Masking Tape 2\" (#2)",
+    "unit": "pcs",
+    "price": "75.00",
+    "category": "Abrasives & Tapes",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "2 in"
+  },
+  {
+    "sku": "SKU-5L6AITUD",
+    "name": "Metal Hacksaw Blade Refill (Orange) — 12\" 18 TPI",
+    "unit": "pcs",
+    "price": "50.00",
+    "category": "Tile & Construction Hardware",
+    "manufacturer": "Bahco Sandflex",
+    "model": "3906-300-18",
+    "product_size": "12 in (18 TPI)"
+  },
+  {
+    "sku": "SKU-7WOCVZAH",
+    "name": "Metal Hacksaw Blade Refill (Orange) — 12\" 24 TPI",
+    "unit": "pcs",
+    "price": "50.00",
+    "category": "Tile & Construction Hardware",
+    "manufacturer": "Bahco Sandflex",
+    "model": "3906-300-24",
+    "product_size": "12 in (24 TPI)"
+  },
+  {
+    "sku": "SKU-SCF1VLW7",
+    "name": "Metal Hacksaw Frame (Holder) — 12\"",
+    "unit": "pcs",
+    "price": "195.00",
+    "category": "Tile & Construction Hardware",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "12 in"
+  },
+  {
+    "sku": "SKU-JQ63OCTV",
+    "name": "Mighty Bond Extreme — Tube (3g)",
+    "unit": "pcs",
+    "price": "110.00",
+    "category": "Putty, Skim Coat & Waterproofing",
+    "manufacturer": "Mighty Bond",
+    "model": null,
+    "product_size": "3 g"
+  },
+  {
+    "sku": "SKU-N7U304OI",
+    "name": "Mighty Bond Instant Glue — Tube (3g)",
+    "unit": "pcs",
+    "price": "90.00",
+    "category": "Putty, Skim Coat & Waterproofing",
+    "manufacturer": "Mighty Bond",
+    "model": null,
+    "product_size": "3 g"
+  },
+  {
+    "sku": "SKU-66UOGA1E",
+    "name": "Mono Lock (Monoblock Padlock) — 60mm",
+    "unit": "pcs",
+    "price": "240.00",
+    "category": "Tile & Construction Hardware",
+    "manufacturer": "INGCO",
+    "model": "DBBPL0602",
+    "product_size": "60mm"
+  },
+  {
+    "sku": "SKU-OA4H78ZH",
+    "name": "Mono Lock (Monoblock Padlock) — 70mm",
+    "unit": "pcs",
+    "price": "825.00",
+    "category": "Tile & Construction Hardware",
+    "manufacturer": "INGCO",
+    "model": "DBBPL0702",
+    "product_size": "70mm"
+  },
+  {
+    "sku": "SKU-O0T3JHBX",
+    "name": "Mono Lock (Monoblock Padlock) — 80mm",
+    "unit": "pcs",
+    "price": "975.00",
+    "category": "Tile & Construction Hardware",
+    "manufacturer": "INGCO",
+    "model": "DBBPL0802",
+    "product_size": "80mm"
+  },
+  {
+    "sku": "SKU-ATEDQ555",
+    "name": "Mono Lock (Solid Brass Monoblock) — 70mm",
+    "unit": "pcs",
+    "price": "905.00",
+    "category": "Tile & Construction Hardware",
+    "manufacturer": "Yale",
+    "model": "Y110/70",
+    "product_size": "70mm"
+  },
+  {
+    "sku": "SKU-WVA979U2",
+    "name": "Nation Fast Dry Enamel Maple — 1 Liter",
+    "unit": "ltr",
+    "price": "280.00",
+    "category": "Enamel Paints",
+    "manufacturer": "Nation",
+    "model": "NS-965",
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-RU4ELWP2",
+    "name": "Nation Fast Dry Enamel Maple — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "780.00",
+    "category": "Enamel Paints",
+    "manufacturer": "Nation",
+    "model": "NS-965",
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-6FS12KS0",
+    "name": "Nixon Latex Paint — 4L",
+    "unit": "gal",
+    "price": "890.00",
+    "category": "Latex & Masonry Paints",
+    "manufacturer": "Nixon",
+    "model": null,
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-2NKY6PYU",
+    "name": "Off-White Latex — 4L",
+    "unit": "gal",
+    "price": "800.00",
+    "category": "Latex & Masonry Paints",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-ZJV7MOVB",
+    "name": "Oil Wood Stain (Unspecified) — 1 Liter",
+    "unit": "ltr",
+    "price": "280.00",
+    "category": "Automotive & Wood Finishes",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-R9PIXFYY",
+    "name": "Oil Wood Stain Mahogany — 1 Liter",
+    "unit": "ltr",
+    "price": "280.00",
+    "category": "Automotive & Wood Finishes",
+    "manufacturer": "Boysen",
+    "model": "B-2707",
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-E3E7MMKI",
+    "name": "Oil Wood Stain Maple — 1 Liter",
+    "unit": "ltr",
+    "price": "280.00",
+    "category": "Automotive & Wood Finishes",
+    "manufacturer": "Boysen",
+    "model": "B-2705",
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-SP9ONCZZ",
+    "name": "Oil Wood Stain Oak — 1 Liter",
+    "unit": "ltr",
+    "price": "280.00",
+    "category": "Automotive & Wood Finishes",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-LLI05BEK",
+    "name": "Oil Wood Stain Walnut — 1 Liter",
+    "unit": "ltr",
+    "price": "280.00",
+    "category": "Automotive & Wood Finishes",
+    "manufacturer": "Boysen",
+    "model": "B-2700",
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-Q2QSCITS",
+    "name": "Padlock — Ball Type Long Shackle 40mm",
+    "unit": "pcs",
+    "price": "1335.00",
+    "category": "Tile & Construction Hardware",
+    "manufacturer": "Solex",
+    "model": "R40CRL",
+    "product_size": "40mm"
+  },
+  {
+    "sku": "SKU-EHPBDMY2",
+    "name": "Padlock — Classic Long Shackle 40mm",
+    "unit": "pcs",
+    "price": "440.00",
+    "category": "Tile & Construction Hardware",
+    "manufacturer": "Yale",
+    "model": "Y110B/40/163/1",
+    "product_size": "40mm"
+  },
+  {
+    "sku": "SKU-CLIIABS3",
+    "name": "Padlock — ECO Solid Brass 40mm",
+    "unit": "pcs",
+    "price": "550.00",
+    "category": "Tile & Construction Hardware",
+    "manufacturer": "Master Lock",
+    "model": "140D",
+    "product_size": "40mm"
+  },
+  {
+    "sku": "SKU-UPHXQSKW",
+    "name": "Padlock — Heavy Duty Anti-Rust 50mm",
+    "unit": "pcs",
+    "price": "2020.00",
+    "category": "Tile & Construction Hardware",
+    "manufacturer": "Solex",
+    "model": "G5-50MM",
+    "product_size": "50mm"
+  },
+  {
+    "sku": "SKU-TAW8OR7Z",
+    "name": "Padlock — Solid Brass Short Shackle 30mm",
+    "unit": "pcs",
+    "price": "340.00",
+    "category": "Tile & Construction Hardware",
+    "manufacturer": "Yale",
+    "model": "YE1/30/115/1",
+    "product_size": "30mm"
+  },
+  {
+    "sku": "SKU-PUSJ9TNF",
+    "name": "Padlock — Solid Brass Short Shackle 40mm",
+    "unit": "pcs",
+    "price": "470.00",
+    "category": "Tile & Construction Hardware",
+    "manufacturer": "Yale",
+    "model": "YE1/40/122/1",
+    "product_size": "40mm"
+  },
+  {
+    "sku": "SKU-RC3EZKRV",
+    "name": "Padlock — Solid Brass Short Shackle 50mm",
+    "unit": "pcs",
+    "price": "695.00",
+    "category": "Tile & Construction Hardware",
+    "manufacturer": "Yale",
+    "model": "YE1/50/126/1",
+    "product_size": "50mm"
+  },
+  {
+    "sku": "SKU-N8EAPTBP",
+    "name": "Paint Brush 1 1/2\" (1.5\")",
+    "unit": "pcs",
+    "price": "35.00",
+    "category": "Painting Tools & Accessories",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "1 1/2 in"
+  },
+  {
+    "sku": "SKU-2BC5JT9X",
+    "name": "Paint Brush 1\" (#1)",
+    "unit": "pcs",
+    "price": "25.00",
+    "category": "Painting Tools & Accessories",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "1 in"
+  },
+  {
+    "sku": "SKU-2FPDXCTB",
+    "name": "Paint Brush 1/2\"",
+    "unit": "pcs",
+    "price": "15.00",
+    "category": "Painting Tools & Accessories",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "1/2 in"
+  },
+  {
+    "sku": "SKU-J27XBB8H",
+    "name": "Paint Brush 2 1/2\" (#2.5)",
+    "unit": "pcs",
+    "price": "50.00",
+    "category": "Painting Tools & Accessories",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "2 1/2 in"
+  },
+  {
+    "sku": "SKU-2PHVP5DB",
+    "name": "Paint Brush 2\" (#2)",
+    "unit": "pcs",
+    "price": "50.00",
+    "category": "Painting Tools & Accessories",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "2 in"
+  },
+  {
+    "sku": "SKU-QC0KC9LV",
+    "name": "Paint Brush 3\" (#3)",
+    "unit": "pcs",
+    "price": "80.00",
+    "category": "Painting Tools & Accessories",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "3 in"
+  },
+  {
+    "sku": "SKU-BSOYVG0F",
+    "name": "Paint Brush 4\"",
+    "unit": "pcs",
+    "price": "100.00",
+    "category": "Painting Tools & Accessories",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "4 in"
+  },
+  {
+    "sku": "SKU-5YIU1Z6V",
+    "name": "Paint Roller 4\"",
+    "unit": "pcs",
+    "price": "60.00",
+    "category": "Painting Tools & Accessories",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "4 in"
+  },
+  {
+    "sku": "SKU-PFR52K6O",
+    "name": "Paint Roller 7\"",
+    "unit": "pcs",
+    "price": "95.00",
+    "category": "Painting Tools & Accessories",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "7 in"
+  },
+  {
+    "sku": "SKU-PRUBB905",
+    "name": "Paint Thinner (Bottle)",
+    "unit": "btl",
+    "price": "95.00",
+    "category": "Thinners & Reducers",
+    "manufacturer": null,
+    "model": null,
+    "product_size": null
+  },
+  {
+    "sku": "SKU-VK8WB5NR",
+    "name": "Paint Tray",
+    "unit": "pcs",
+    "price": "70.00",
+    "category": "Painting Tools & Accessories",
+    "manufacturer": null,
+    "model": null,
+    "product_size": null
+  },
+  {
+    "sku": "SKU-0JTQ3AOG",
+    "name": "Palita (Putty Knife / Scraper)",
+    "unit": "pcs",
+    "price": "80.00",
+    "category": "Painting Tools & Accessories",
+    "manufacturer": null,
+    "model": null,
+    "product_size": null
+  },
+  {
+    "sku": "SKU-K9EIBJZ7",
+    "name": "Permacoat Flat Latex Flat Black — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "740.00",
+    "category": "Latex & Masonry Paints",
+    "manufacturer": "Boysen",
+    "model": "B-791",
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-ZEQQ1IKR",
+    "name": "Permacoat Flat Latex White — 1 Liter",
+    "unit": "ltr",
+    "price": "220.00",
+    "category": "Latex & Masonry Paints",
+    "manufacturer": "Boysen",
+    "model": "B-701",
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-U1UH6SHS",
+    "name": "Permacoat Flat Latex White — 16 Liters (Tin)",
+    "unit": "tin",
+    "price": "2800.00",
+    "category": "Latex & Masonry Paints",
+    "manufacturer": "Boysen",
+    "model": "B-701",
+    "product_size": "16 ltr"
+  },
+  {
+    "sku": "SKU-ZQW0N6JY",
+    "name": "Permacoat Flat Latex White — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "590.00",
+    "category": "Latex & Masonry Paints",
+    "manufacturer": "Boysen",
+    "model": "B-701",
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-QESACYES",
+    "name": "Permacoat Gloss Latex White — 1 Liter",
+    "unit": "ltr",
+    "price": "240.00",
+    "category": "Latex & Masonry Paints",
+    "manufacturer": "Boysen",
+    "model": "B-710",
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-VSBS9NYO",
+    "name": "Permacoat Gloss Latex White — 16 Liters (Tin)",
+    "unit": "tin",
+    "price": "3225.00",
+    "category": "Latex & Masonry Paints",
+    "manufacturer": "Boysen",
+    "model": "B-710",
+    "product_size": "16 ltr"
+  },
+  {
+    "sku": "SKU-FL99WNE0",
+    "name": "Permacoat Gloss Latex White — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "820.00",
+    "category": "Latex & Masonry Paints",
+    "manufacturer": "Boysen",
+    "model": "B-710",
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-7DT2FGD0",
+    "name": "Permacoat Semi-Gloss Latex Stone Beige — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "950.00",
+    "category": "Latex & Masonry Paints",
+    "manufacturer": "Boysen",
+    "model": "B-7520",
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-HEE73NUQ",
+    "name": "Permacoat Semi-Gloss Latex White — 1 Liter",
+    "unit": "ltr",
+    "price": "255.00",
+    "category": "Latex & Masonry Paints",
+    "manufacturer": "Boysen",
+    "model": "B-715",
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-H396UFFN",
+    "name": "Permacoat Semi-Gloss Latex White — 16 Liters (Tin)",
+    "unit": "tin",
+    "price": "3200.00",
+    "category": "Latex & Masonry Paints",
+    "manufacturer": "Boysen",
+    "model": "B-715",
+    "product_size": "16 ltr"
+  },
+  {
+    "sku": "SKU-4TSJOYR4",
+    "name": "Permacoat Semi-Gloss Latex White — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "820.00",
+    "category": "Latex & Masonry Paints",
+    "manufacturer": "Boysen",
+    "model": "B-715",
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-UOCSCYB3",
+    "name": "Plasolux Glazing Putty — 1 Liter",
+    "unit": "ltr",
+    "price": "250.00",
+    "category": "Putty, Skim Coat & Waterproofing",
+    "manufacturer": "Boysen",
+    "model": "B-311",
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-UFFXXZIO",
+    "name": "Plasolux Glazing Putty — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "800.00",
+    "category": "Putty, Skim Coat & Waterproofing",
+    "manufacturer": "Boysen",
+    "model": "B-311",
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-5033A6A7",
+    "name": "Plexibond Waterproofing — 1 Liter",
+    "unit": "ltr",
+    "price": "260.00",
+    "category": "Putty, Skim Coat & Waterproofing",
+    "manufacturer": null,
+    "model": "B-7760",
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-D5HSPWB2",
+    "name": "Plexibond Waterproofing — 16 Liters (Tin)",
+    "unit": "tin",
+    "price": "3400.00",
+    "category": "Putty, Skim Coat & Waterproofing",
+    "manufacturer": "Boysen",
+    "model": "B-7760",
+    "product_size": "16 ltr"
+  },
+  {
+    "sku": "SKU-GHAQIJEB",
+    "name": "Plexibond Waterproofing — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "890.00",
+    "category": "Putty, Skim Coat & Waterproofing",
+    "manufacturer": "Boysen",
+    "model": "B-7760",
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-0VXD12H6",
+    "name": "Plug Adapter — 3-Prong to 2-Prong",
+    "unit": "pcs",
+    "price": "60.00",
+    "category": "Electrical Supplies",
+    "manufacturer": "Omni / Royu",
+    "model": null,
+    "product_size": "10A 250V"
+  },
+  {
+    "sku": "SKU-K4EN2TWB",
+    "name": "Polituff Polyester Body Filler — 1 Liter",
+    "unit": "ltr",
+    "price": "340.00",
+    "category": "Putty, Skim Coat & Waterproofing",
+    "manufacturer": "Polituff",
+    "model": null,
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-DCF82E44",
+    "name": "Putty Master — 1 Liter",
+    "unit": "ltr",
+    "price": "190.00",
+    "category": "Putty, Skim Coat & Waterproofing",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-J05VC0JW",
+    "name": "Putty Master — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "790.00",
+    "category": "Putty, Skim Coat & Waterproofing",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-Q4EOF9HD",
+    "name": "QDE Black — 1 Liter",
+    "unit": "ltr",
+    "price": "280.00",
+    "category": "Enamel Paints",
+    "manufacturer": "Boysen",
+    "model": "B-690",
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-M7L6K7RB",
+    "name": "QDE Black — 1/2 Liter",
+    "unit": "ltr",
+    "price": "100.00",
+    "category": "Enamel Paints",
+    "manufacturer": "Boysen",
+    "model": "B-690",
+    "product_size": "1/2 ltr"
+  },
+  {
+    "sku": "SKU-QZCVBZ58",
+    "name": "QDE Black — 1/4 Liter",
+    "unit": "ltr",
+    "price": "60.00",
+    "category": "Enamel Paints",
+    "manufacturer": "Boysen",
+    "model": "B-690",
+    "product_size": "1/4 ltr"
+  },
+  {
+    "sku": "SKU-YYUD961L",
+    "name": "QDE Black — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "890.00",
+    "category": "Enamel Paints",
+    "manufacturer": "Boysen",
+    "model": "B-690",
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-X2WH73H3",
+    "name": "QDE Blue — 1/4 Liter",
+    "unit": "ltr",
+    "price": "60.00",
+    "category": "Enamel Paints",
+    "manufacturer": "Boysen",
+    "model": null,
+    "product_size": "1/4 ltr"
+  },
+  {
+    "sku": "SKU-7WVLDSAV",
+    "name": "QDE Bright Red — 1 Liter",
+    "unit": "ltr",
+    "price": "315.00",
+    "category": "Enamel Paints",
+    "manufacturer": "Boysen",
+    "model": "B-670",
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-LGUU4UFT",
+    "name": "QDE Caramel Brown — 1 Liter",
+    "unit": "ltr",
+    "price": "290.00",
+    "category": "Enamel Paints",
+    "manufacturer": "Boysen",
+    "model": "B-683",
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-6LX3B353",
+    "name": "QDE Caramel Brown — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "890.00",
+    "category": "Enamel Paints",
+    "manufacturer": "Boysen",
+    "model": "B-683",
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-9DZ74R08",
+    "name": "QDE Caterpillar Yellow — 1 Liter",
+    "unit": "ltr",
+    "price": "230.00",
+    "category": "Enamel Paints",
+    "manufacturer": "Boysen",
+    "model": "B-665",
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-EPFF0REY",
+    "name": "QDE Chocolate Brown — 1 Liter",
+    "unit": "ltr",
+    "price": "240.00",
+    "category": "Enamel Paints",
+    "manufacturer": "Boysen",
+    "model": "B-680",
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-M4D5MCAH",
+    "name": "QDE Chocolate Brown — 1/2 Liter",
+    "unit": "ltr",
+    "price": "110.00",
+    "category": "Enamel Paints",
+    "manufacturer": "Boysen",
+    "model": "B-680",
+    "product_size": "1/2 ltr"
+  },
+  {
+    "sku": "SKU-N4KX5SCS",
+    "name": "QDE Chocolate Brown — 16 Liters (Tin)",
+    "unit": "tin",
+    "price": "3450.00",
+    "category": "Enamel Paints",
+    "manufacturer": "Boysen",
+    "model": "B-680",
+    "product_size": "16 ltr"
+  },
+  {
+    "sku": "SKU-AO32TS5M",
+    "name": "QDE Chocolate Brown — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "890.00",
+    "category": "Enamel Paints",
+    "manufacturer": "Boysen",
+    "model": "B-680",
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-ZBLIJVGX",
+    "name": "QDE Dark Green — 1 Liter",
+    "unit": "ltr",
+    "price": "280.00",
+    "category": "Enamel Paints",
+    "manufacturer": "Boysen",
+    "model": "B-651",
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-H41CVQ8D",
+    "name": "QDE Delft Blue — 1 Liter",
+    "unit": "ltr",
+    "price": "295.00",
+    "category": "Enamel Paints",
+    "manufacturer": "Boysen",
+    "model": "B-647",
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-JPHBZT9Z",
+    "name": "QDE Gray — 1/2 Liter",
+    "unit": "ltr",
+    "price": "100.00",
+    "category": "Enamel Paints",
+    "manufacturer": "Boysen",
+    "model": null,
+    "product_size": "1/2 ltr"
+  },
+  {
+    "sku": "SKU-JJP8PB3Y",
+    "name": "QDE Green — 1/4 Liter",
+    "unit": "ltr",
+    "price": "60.00",
+    "category": "Enamel Paints",
+    "manufacturer": "Boysen",
+    "model": null,
+    "product_size": "1/4 ltr"
+  },
+  {
+    "sku": "SKU-8OS0G36M",
+    "name": "QDE International Red — 1 Liter",
+    "unit": "ltr",
+    "price": "295.00",
+    "category": "Enamel Paints",
+    "manufacturer": "Boysen",
+    "model": "B-671",
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-CC3Z89S1",
+    "name": "QDE Ivory — 1 Liter",
+    "unit": "ltr",
+    "price": "280.00",
+    "category": "Enamel Paints",
+    "manufacturer": "Boysen",
+    "model": "B-621",
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-ZW2E4UL1",
+    "name": "QDE Jade Green — 1 Liter",
+    "unit": "ltr",
+    "price": "280.00",
+    "category": "Enamel Paints",
+    "manufacturer": "Boysen",
+    "model": "B-656",
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-NOZDUDZQ",
+    "name": "QDE Lemon Yellow — 1 Liter",
+    "unit": "ltr",
+    "price": "315.00",
+    "category": "Enamel Paints",
+    "manufacturer": "Boysen",
+    "model": "B-661",
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-53AH0VVK",
+    "name": "QDE Lemon Yellow — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "1920.00",
+    "category": "Enamel Paints",
+    "manufacturer": "Boysen",
+    "model": "B-661",
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-BLCFPEL5",
+    "name": "QDE Matte — 1 Liter",
+    "unit": "ltr",
+    "price": "290.00",
+    "category": "Enamel Paints",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-GV2XRWCP",
+    "name": "QDE Medium Gray — 1 Liter",
+    "unit": "ltr",
+    "price": "350.00",
+    "category": "Enamel Paints",
+    "manufacturer": "Boysen",
+    "model": "B-631",
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-LHI6SYSI",
+    "name": "QDE Medium Gray — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "980.00",
+    "category": "Enamel Paints",
+    "manufacturer": "Boysen",
+    "model": "B-631",
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-XGWBELCC",
+    "name": "QDE Nile Green — 1 Liter",
+    "unit": "ltr",
+    "price": "280.00",
+    "category": "Enamel Paints",
+    "manufacturer": "Boysen",
+    "model": "B-650",
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-CKBVDL8O",
+    "name": "QDE Orange — 1 Liter",
+    "unit": "ltr",
+    "price": "360.00",
+    "category": "Enamel Paints",
+    "manufacturer": "Boysen",
+    "model": "B-676",
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-7OL4GIVH",
+    "name": "QDE Royal Blue — 1 Liter",
+    "unit": "ltr",
+    "price": "280.00",
+    "category": "Enamel Paints",
+    "manufacturer": "Boysen",
+    "model": "B-640",
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-JZ67FFW4",
+    "name": "QDE Silver Gray — 1 Liter",
+    "unit": "ltr",
+    "price": "280.00",
+    "category": "Enamel Paints",
+    "manufacturer": "Boysen",
+    "model": "B-630",
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-ZBNN3YI6",
+    "name": "QDE Silver Gray — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "900.00",
+    "category": "Enamel Paints",
+    "manufacturer": "Boysen",
+    "model": "B-630",
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-M5TLYUMP",
+    "name": "QDE Sky Blue — 1 Liter",
+    "unit": "ltr",
+    "price": "240.00",
+    "category": "Enamel Paints",
+    "manufacturer": "Boysen",
+    "model": "B-642",
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-S8JJ2B32",
+    "name": "QDE White — 1 Liter",
+    "unit": "ltr",
+    "price": "295.00",
+    "category": "Enamel Paints",
+    "manufacturer": "Boysen",
+    "model": "B-600",
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-997IX2G1",
+    "name": "QDE White — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "980.00",
+    "category": "Enamel Paints",
+    "manufacturer": "Boysen",
+    "model": "B-600",
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-VE7ROEH3",
+    "name": "QDE White — Pint",
+    "unit": "pcs",
+    "price": "165.00",
+    "category": "Enamel Paints",
+    "manufacturer": "Boysen",
+    "model": "B-600",
+    "product_size": "1 pint"
+  },
+  {
+    "sku": "SKU-YTNNFG5P",
+    "name": "QDE Yellow — 1/4 Liter",
+    "unit": "ltr",
+    "price": "100.00",
+    "category": "Enamel Paints",
+    "manufacturer": "Boysen",
+    "model": null,
+    "product_size": "1/4 ltr"
+  },
+  {
+    "sku": "SKU-9K325C4C",
+    "name": "Rain or Shine Ash Gray / Smoke Gray — 4L",
+    "unit": "gal",
+    "price": "850.00",
+    "category": "Roofing Paints",
+    "manufacturer": "Rain or Shine",
+    "model": "ROS-705",
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-GNWT2KHQ",
+    "name": "Rain or Shine Gentle Touch — 4L",
+    "unit": "gal",
+    "price": "890.00",
+    "category": "Roofing Paints",
+    "manufacturer": "Rain or Shine",
+    "model": "ROS-530",
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-JFSLAFRR",
+    "name": "Rain or Shine Ivory — 4L",
+    "unit": "gal",
+    "price": "890.00",
+    "category": "Roofing Paints",
+    "manufacturer": "Rain or Shine",
+    "model": "ROS-862",
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-MI43K8NV",
+    "name": "Rain or Shine Pacific Blue — 16L",
+    "unit": "tin",
+    "price": "3050.00",
+    "category": "Roofing Paints",
+    "manufacturer": "Rain or Shine",
+    "model": null,
+    "product_size": "16 ltr"
+  },
+  {
+    "sku": "SKU-M4X2EWS1",
+    "name": "Rain or Shine Tulle White — 16L",
+    "unit": "tin",
+    "price": "2980.00",
+    "category": "Roofing Paints",
+    "manufacturer": "Rain or Shine",
+    "model": null,
+    "product_size": "16 ltr"
+  },
+  {
+    "sku": "SKU-C9ZP7YN1",
+    "name": "Red Oxide Metal Primer — 1 Liter",
+    "unit": "ltr",
+    "price": "230.00",
+    "category": "Primers & Sealers",
+    "manufacturer": "Boysen",
+    "model": "B-310",
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-5LY551N0",
+    "name": "Red Oxide Metal Primer — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "740.00",
+    "category": "Primers & Sealers",
+    "manufacturer": "Boysen",
+    "model": "B-310",
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-C55YL900",
+    "name": "Rizal Portland Cement",
+    "unit": "bag",
+    "price": "260.00",
+    "category": "Tile & Construction Hardware",
+    "manufacturer": "Rizal",
+    "model": null,
+    "product_size": "40 kg"
+  },
+  {
+    "sku": "SKU-A00625CF",
+    "name": "Roller Refill (Big)",
+    "unit": "pcs",
+    "price": "60.00",
+    "category": "Painting Tools & Accessories",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "Big"
+  },
+  {
+    "sku": "SKU-3DD52580",
+    "name": "Roller Refill (Small)",
+    "unit": "pcs",
+    "price": "40.00",
+    "category": "Painting Tools & Accessories",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "Small"
+  },
+  {
+    "sku": "SKU-PYYE7K6Q",
+    "name": "Roofgard Baguio Green — 16 Liters (Tin)",
+    "unit": "tin",
+    "price": "3000.00",
+    "category": "Roofing Paints",
+    "manufacturer": "Boysen",
+    "model": "B-2550",
+    "product_size": "16 ltr"
+  },
+  {
+    "sku": "SKU-JO7X45WE",
+    "name": "Roofgard Baguio Green — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "830.00",
+    "category": "Roofing Paints",
+    "manufacturer": "Boysen",
+    "model": "B-2550",
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-OFJSGKP6",
+    "name": "Roofgard Chocolate Brown — 1 Liter",
+    "unit": "ltr",
+    "price": "280.00",
+    "category": "Roofing Paints",
+    "manufacturer": "Boysen",
+    "model": "B-2580",
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-QCIB95E4",
+    "name": "Roofgard Chocolate Brown — 16 Liters (Tin)",
+    "unit": "tin",
+    "price": "2950.00",
+    "category": "Roofing Paints",
+    "manufacturer": "Boysen",
+    "model": "B-2580",
+    "product_size": "16 ltr"
+  },
+  {
+    "sku": "SKU-L5WD660B",
+    "name": "Roofgard Chocolate Brown — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "800.00",
+    "category": "Roofing Paints",
+    "manufacturer": "Boysen",
+    "model": "B-2580",
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-FCKJL4OC",
+    "name": "Roofgard Laguna White — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "1020.00",
+    "category": "Roofing Paints",
+    "manufacturer": "Boysen",
+    "model": "B-2501",
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-XDFFCO1D",
+    "name": "Roofgard Pacific Blue — 16 Liters (Tin)",
+    "unit": "tin",
+    "price": "3050.00",
+    "category": "Roofing Paints",
+    "manufacturer": "Boysen",
+    "model": "B-2540",
+    "product_size": "16 ltr"
+  },
+  {
+    "sku": "SKU-Y0GZ4ZTP",
+    "name": "Roofgard Pacific Blue — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "800.00",
+    "category": "Roofing Paints",
+    "manufacturer": "Boysen",
+    "model": "B-2540",
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-AILHMM9Y",
+    "name": "Roofgard Samar Beige — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "850.00",
+    "category": "Roofing Paints",
+    "manufacturer": "Boysen",
+    "model": "B-2520",
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-EMFMQYD6",
+    "name": "Roofgard Spanish Red — 16 Liters (Tin)",
+    "unit": "tin",
+    "price": "2900.00",
+    "category": "Roofing Paints",
+    "manufacturer": "Boysen",
+    "model": "B-2570",
+    "product_size": "16 ltr"
+  },
+  {
+    "sku": "SKU-U8SCC2CL",
+    "name": "Roofgard Spanish Red — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "750.00",
+    "category": "Roofing Paints",
+    "manufacturer": "Boysen",
+    "model": "B-2570",
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-QRU3G6II",
+    "name": "Rugby Contact Cement — 1 Liter",
+    "unit": "ltr",
+    "price": "350.00",
+    "category": "Putty, Skim Coat & Waterproofing",
+    "manufacturer": "Rugby",
+    "model": null,
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-4RRQAN5Z",
+    "name": "Rugby Contact Cement — Bottle (350cc / Medium)",
+    "unit": "btl",
+    "price": "120.00",
+    "category": "Putty, Skim Coat & Waterproofing",
+    "manufacturer": "Rugby",
+    "model": null,
+    "product_size": "350 cc"
+  },
+  {
+    "sku": "SKU-2HT1BWUO",
+    "name": "Rugby Contact Cement — Bottle (65cc / Small)",
+    "unit": "btl",
+    "price": "50.00",
+    "category": "Putty, Skim Coat & Waterproofing",
+    "manufacturer": "Rugby",
+    "model": null,
+    "product_size": "65 cc"
+  },
+  {
+    "sku": "SKU-LIOA4WWZ",
+    "name": "Sandpaper (Liha) #100",
+    "unit": "pcs",
+    "price": "20.00",
+    "category": "Abrasives & Tapes",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "Grit #100"
+  },
+  {
+    "sku": "SKU-3N09KR52",
+    "name": "Sandpaper (Liha) #120 (Roll / Meter)",
+    "unit": "mtr",
+    "price": "280.00",
+    "category": "Abrasives & Tapes",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "Grit #120 (1 mtr)"
+  },
+  {
+    "sku": "SKU-M1GFWMM2",
+    "name": "Sandpaper (Liha) #120 (Sheet)",
+    "unit": "pcs",
+    "price": "20.00",
+    "category": "Abrasives & Tapes",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "Grit #120"
+  },
+  {
+    "sku": "SKU-TXIDLSJ9",
+    "name": "Sandpaper (Liha) #150",
+    "unit": "pcs",
+    "price": "20.00",
+    "category": "Abrasives & Tapes",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "Grit #150"
+  },
+  {
+    "sku": "SKU-D111102A",
+    "name": "Sandpaper (Liha) #156",
+    "unit": "pcs",
+    "price": "60.00",
+    "category": "Abrasives & Tapes",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "Grit #156"
+  },
+  {
+    "sku": "SKU-2J9HQERF",
+    "name": "Sandpaper (Liha) #240",
+    "unit": "pcs",
+    "price": "20.00",
+    "category": "Abrasives & Tapes",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "Grit #240"
+  },
+  {
+    "sku": "SKU-3B02DAB8",
+    "name": "Sandpaper (Liha) #80",
+    "unit": "pcs",
+    "price": "20.00",
+    "category": "Abrasives & Tapes",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "Grit #80"
+  },
+  {
+    "sku": "SKU-JUN9LQRD",
+    "name": "School Board Paint — 1 Liter",
+    "unit": "ltr",
+    "price": "295.00",
+    "category": "Latex & Masonry Paints",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-CKOEWSF3",
+    "name": "Screwdriver — Flat / Slotted 4\"",
+    "unit": "pcs",
+    "price": "55.00",
+    "category": "Tile & Construction Hardware",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "4 in"
+  },
+  {
+    "sku": "SKU-OYPPAXN7",
+    "name": "Screwdriver — Flat / Slotted 6\"",
+    "unit": "pcs",
+    "price": "80.00",
+    "category": "Tile & Construction Hardware",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "6 in"
+  },
+  {
+    "sku": "SKU-8RJSHEUP",
+    "name": "Screwdriver — Flat / Slotted 8\"",
+    "unit": "pcs",
+    "price": "110.00",
+    "category": "Tile & Construction Hardware",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "8 in"
+  },
+  {
+    "sku": "SKU-PEGPE5IS",
+    "name": "Screwdriver — Phillips (+) 4\"",
+    "unit": "pcs",
+    "price": "55.00",
+    "category": "Tile & Construction Hardware",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "4 in"
+  },
+  {
+    "sku": "SKU-YSHRXQAU",
+    "name": "Screwdriver — Phillips (+) 6\"",
+    "unit": "pcs",
+    "price": "80.00",
+    "category": "Tile & Construction Hardware",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "6 in"
+  },
+  {
+    "sku": "SKU-B2XZ1AWA",
+    "name": "Screwdriver — Phillips (+) 8\"",
+    "unit": "pcs",
+    "price": "110.00",
+    "category": "Tile & Construction Hardware",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "8 in"
+  },
+  {
+    "sku": "SKU-466E5E85",
+    "name": "Semi-Gloss Latex Paradise Blue — 4L",
+    "unit": "gal",
+    "price": "790.00",
+    "category": "Latex & Masonry Paints",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-F06F3F9C",
+    "name": "Semi-Gloss Latex Yellow — 4L",
+    "unit": "gal",
+    "price": "790.00",
+    "category": "Latex & Masonry Paints",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-OU35E05B",
+    "name": "Shepsil",
+    "unit": "btl",
+    "price": "120.00",
+    "category": "Automotive & Wood Finishes",
+    "manufacturer": null,
+    "model": null,
+    "product_size": null
+  },
+  {
+    "sku": "SKU-WINRH4GZ",
+    "name": "Sinclair Cascara — 1L",
+    "unit": "ltr",
+    "price": "290.00",
+    "category": "Latex & Masonry Paints",
+    "manufacturer": "Sinclair",
+    "model": null,
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-PM78DIDB",
+    "name": "Skimcoat",
+    "unit": "kilo",
+    "price": "40.00",
+    "category": "Putty, Skim Coat & Waterproofing",
+    "manufacturer": "Walltek",
+    "model": null,
+    "product_size": null
+  },
+  {
+    "sku": "SKU-966EC2EC",
+    "name": "Skimcoat — Bag",
+    "unit": "bag",
+    "price": "590.00",
+    "category": "Putty, Skim Coat & Waterproofing",
+    "manufacturer": null,
+    "model": null,
+    "product_size": null
+  },
+  {
+    "sku": "SKU-HXLSGHDT",
+    "name": "Spar Varnish — 1 Liter",
+    "unit": "ltr",
+    "price": "890.00",
+    "category": "Automotive & Wood Finishes",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-4G5IVTWN",
+    "name": "Spray Paint — Blue",
+    "unit": "pcs",
+    "price": "175.00",
+    "category": "Spray Paints",
+    "manufacturer": "Bosny",
+    "model": "#2603",
+    "product_size": "400 cc"
+  },
+  {
+    "sku": "SKU-QBPQVF8X",
+    "name": "Spray Paint — Brown",
+    "unit": "pcs",
+    "price": "175.00",
+    "category": "Spray Paints",
+    "manufacturer": "Bosny",
+    "model": "#2516",
+    "product_size": "400 cc"
+  },
+  {
+    "sku": "SKU-EHYVLMYL",
+    "name": "Spray Paint — Clear Gloss",
+    "unit": "pcs",
+    "price": "180.00",
+    "category": "Spray Paints",
+    "manufacturer": "Bosny",
+    "model": "#190",
+    "product_size": "400 cc"
+  },
+  {
+    "sku": "SKU-64NWID9R",
+    "name": "Spray Paint — Gold",
+    "unit": "pcs",
+    "price": "180.00",
+    "category": "Spray Paints",
+    "manufacturer": null,
+    "model": null,
+    "product_size": null
+  },
+  {
+    "sku": "SKU-K5B3KAJC",
+    "name": "Spray Paint — Gray",
+    "unit": "pcs",
+    "price": "140.00",
+    "category": "Spray Paints",
+    "manufacturer": null,
+    "model": null,
+    "product_size": null
+  },
+  {
+    "sku": "SKU-DCBH2NQM",
+    "name": "Spray Paint — Primer Gray",
+    "unit": "pcs",
+    "price": "140.00",
+    "category": "Spray Paints",
+    "manufacturer": null,
+    "model": null,
+    "product_size": null
+  },
+  {
+    "sku": "SKU-KWZNQGFA",
+    "name": "Spray Paint — Red",
+    "unit": "pcs",
+    "price": "180.00",
+    "category": "Spray Paints",
+    "manufacturer": null,
+    "model": null,
+    "product_size": null
+  },
+  {
+    "sku": "SKU-BMGBXVPF",
+    "name": "Spray Paint — White",
+    "unit": "pcs",
+    "price": "175.00",
+    "category": "Spray Paints",
+    "manufacturer": "Bosny",
+    "model": "#40",
+    "product_size": "400 cc"
+  },
+  {
+    "sku": "SKU-5ARF2Y3G",
+    "name": "Spray Paint (Standard / Bosny)",
+    "unit": "pcs",
+    "price": "130.00",
+    "category": "Spray Paints",
+    "manufacturer": "Bosny",
+    "model": null,
+    "product_size": null
+  },
+  {
+    "sku": "SKU-U8QFQZDR",
+    "name": "Steel Brush",
+    "unit": "pcs",
+    "price": "70.00",
+    "category": "Painting Tools & Accessories",
+    "manufacturer": null,
+    "model": null,
+    "product_size": null
+  },
+  {
+    "sku": "SKU-PJ8LBHBB",
+    "name": "Stick Well Adhesive",
+    "unit": "pack",
+    "price": "85.00",
+    "category": "Putty, Skim Coat & Waterproofing",
+    "manufacturer": "Stick Well",
+    "model": null,
+    "product_size": null
+  },
+  {
+    "sku": "SKU-8JPD4H57",
+    "name": "Sun & Rain / Rain or Shine Terra Cotta — 4L",
+    "unit": "gal",
+    "price": "960.00",
+    "category": "Roofing Paints",
+    "manufacturer": "Davies / ROS",
+    "model": "SR-101",
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-PHS3VNKH",
+    "name": "Sun & Rain / Rain or Shine White — 4L",
+    "unit": "gal",
+    "price": "890.00",
+    "category": "Roofing Paints",
+    "manufacturer": "Davies / ROS",
+    "model": null,
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-E4BDZSUV",
+    "name": "Sun & Rain Cream Surprise — 4L",
+    "unit": "gal",
+    "price": "890.00",
+    "category": "Roofing Paints",
+    "manufacturer": "Davies",
+    "model": "SR-411",
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-E1Z451ZO",
+    "name": "Sunny Days Latex — 1L",
+    "unit": "ltr",
+    "price": "240.00",
+    "category": "Latex & Masonry Paints",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-93OV1KZN",
+    "name": "Teflon Tape (Thread Seal Tape) — 1/2\"",
+    "unit": "pcs",
+    "price": "25.00",
+    "category": "Abrasives & Tapes",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "1/2 in"
+  },
+  {
+    "sku": "SKU-YP35RLSD",
+    "name": "Teflon Tape (Thread Seal Tape) — 3/4\"",
+    "unit": "pcs",
+    "price": "30.00",
+    "category": "Abrasives & Tapes",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "3/4 in"
+  },
+  {
+    "sku": "SKU-ECKYZES4",
+    "name": "Tile Adhesive (incl. ABC)",
+    "unit": "pcs",
+    "price": "290.00",
+    "category": "Tile & Construction Hardware",
+    "manufacturer": "ABC",
+    "model": null,
+    "product_size": null
+  },
+  {
+    "sku": "SKU-WLS8T0RB",
+    "name": "Tile Grout",
+    "unit": "kilo",
+    "price": "120.00",
+    "category": "Tile & Construction Hardware",
+    "manufacturer": null,
+    "model": null,
+    "product_size": null
+  },
+  {
+    "sku": "SKU-F7H4SX9I",
+    "name": "Titan Superflex Mocha Blanch — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "890.00",
+    "category": "Latex & Masonry Paints",
+    "manufacturer": "Boysen Titan",
+    "model": "T-5806",
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-B7733VFS",
+    "name": "Titan Superflex Tinge of Gray — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "890.00",
+    "category": "Latex & Masonry Paints",
+    "manufacturer": "Boysen Titan",
+    "model": "T-5135",
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-KXQJYLFR",
+    "name": "Titan Superflex Tulle White — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "890.00",
+    "category": "Latex & Masonry Paints",
+    "manufacturer": "Boysen Titan",
+    "model": "T-5138",
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-44GKOQJD",
+    "name": "Vulcaseal — 1 Liter",
+    "unit": "ltr",
+    "price": "890.00",
+    "category": "Putty, Skim Coat & Waterproofing",
+    "manufacturer": "Vulcaseal",
+    "model": null,
+    "product_size": "1 ltr"
+  },
+  {
+    "sku": "SKU-C758E0A1",
+    "name": "Vulcaseal — Piece",
+    "unit": "pcs",
+    "price": "95.00",
+    "category": "Putty, Skim Coat & Waterproofing",
+    "manufacturer": null,
+    "model": null,
+    "product_size": null
+  },
+  {
+    "sku": "SKU-FE7Z00LJ",
+    "name": "Wall Convenience Outlet — 1-Gang (Single Piece, Flush)",
+    "unit": "pcs",
+    "price": "95.00",
+    "category": "Electrical Supplies",
+    "manufacturer": "Omni / Royu",
+    "model": null,
+    "product_size": "1-Gang"
+  },
+  {
+    "sku": "SKU-2KJVF0YW",
+    "name": "Wall Convenience Outlet — 1-Gang (Surface Mount)",
+    "unit": "pcs",
+    "price": "60.00",
+    "category": "Electrical Supplies",
+    "manufacturer": "Omni / Royu",
+    "model": null,
+    "product_size": "1-Gang"
+  },
+  {
+    "sku": "SKU-MTQ4I1L8",
+    "name": "Wall Putty — 4 Liters (Gal)",
+    "unit": "gal",
+    "price": "790.00",
+    "category": "Putty, Skim Coat & Waterproofing",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-JN486BND",
+    "name": "Wall Switch — 1-Gang (Flush Plate Type)",
+    "unit": "pcs",
+    "price": "95.00",
+    "category": "Electrical Supplies",
+    "manufacturer": "Omni / Royu",
+    "model": null,
+    "product_size": "1-Gang"
+  },
+  {
+    "sku": "SKU-IX1E3FNF",
+    "name": "Wall Switch — 2-Gang (Flush Plate Type)",
+    "unit": "pcs",
+    "price": "135.00",
+    "category": "Electrical Supplies",
+    "manufacturer": "Omni / Royu",
+    "model": null,
+    "product_size": "2-Gang"
+  },
+  {
+    "sku": "SKU-FTSYSP8U",
+    "name": "Wall Switch — 3-Gang (Flush Plate Type)",
+    "unit": "pcs",
+    "price": "170.00",
+    "category": "Electrical Supplies",
+    "manufacturer": "Omni / Royu",
+    "model": null,
+    "product_size": "3-Gang"
+  },
+  {
+    "sku": "SKU-0OCZC8OU",
+    "name": "Wall Switch — Surface-Mount Tumbler / Snap Switch",
+    "unit": "pcs",
+    "price": "50.00",
+    "category": "Electrical Supplies",
+    "manufacturer": "Omni / Royu",
+    "model": null,
+    "product_size": "10A 250V"
+  },
+  {
+    "sku": "SKU-3SSHN3WR",
+    "name": "Waterproofing Sachet",
+    "unit": "pcs",
+    "price": "100.00",
+    "category": "Putty, Skim Coat & Waterproofing",
+    "manufacturer": null,
+    "model": null,
+    "product_size": null
+  },
+  {
+    "sku": "SKU-HHT9UUW9",
+    "name": "White Sand (Bistay)",
+    "unit": "bag",
+    "price": "80.00",
+    "category": "Tile & Construction Hardware",
+    "manufacturer": "White Sand",
+    "model": null,
+    "product_size": null
+  },
+  {
+    "sku": "SKU-0S9NS6OV",
+    "name": "Wind Whisper Semi-Gloss Latex — 4L",
+    "unit": "gal",
+    "price": "840.00",
+    "category": "Latex & Masonry Paints",
+    "manufacturer": null,
+    "model": null,
+    "product_size": "4 ltr"
+  },
+  {
+    "sku": "SKU-KGWA8VHG",
+    "name": "Woolmax Paint Roller",
+    "unit": "pcs",
+    "price": "70.00",
+    "category": "Painting Tools & Accessories",
+    "manufacturer": "Woolmax",
+    "model": null,
+    "product_size": null
+  }
+]

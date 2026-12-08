@@ -156,6 +156,8 @@ abstract interface class ForecastingApiService {
     required String sessionToken,
     required String requestId,
     required ForecastAnalysis analysis,
+    String? forecastResultId,
+    DateTime? simulationForecastGeneratedAt,
   });
 
   Future<List<RecommendationTrackingItem>> loadRecommendationTracking({
@@ -171,9 +173,11 @@ abstract interface class ForecastingApiService {
   });
 
   Future<ForecastPerformanceReport> loadForecastPerformance({
-    required String productId,
+    String? productId,
     required String locationId,
     required String sessionToken,
+    int page = 1,
+    String model = 'lightgbm',
   });
 
   Future<ReceiptAllocationResult> matchRecommendationReceipt({
@@ -248,7 +252,7 @@ class ForecastApiClient implements ForecastingApiService, HistoricalForecastServ
         'product_ids': productIds,
         'model': _snapshotModelKey(model),
         'refresh_actual_sales': refreshActualSales,
-      })), requestTimeout: const Duration(seconds: 60));
+      })), requestTimeout: const Duration(seconds: 75));
   }
   @override
   Future<Map<String, dynamic>> loadSavedForecastRuns({
@@ -700,6 +704,8 @@ class ForecastApiClient implements ForecastingApiService, HistoricalForecastServ
     required String sessionToken,
     required String requestId,
     required ForecastAnalysis analysis,
+    String? forecastResultId,
+    DateTime? simulationForecastGeneratedAt,
   }) async {
     final preliminary = analysis.preliminaryRestockingInsight;
     if (preliminary.reliability != PreliminaryReliability.normal ||
@@ -720,11 +726,12 @@ class ForecastApiClient implements ForecastingApiService, HistoricalForecastServ
         body: jsonEncode(<String, dynamic>{
           'request_id': requestId,
           'location_id': locationId,
+          if (forecastResultId != null) 'forecast_result_id': forecastResultId,
           'forecast_model': preliminary.forecastModel,
           'forecast_version': preliminary.forecastVersion,
           'training_history_days': 365,
           'experimental_model': false,
-          'forecast_generated_at': analysis.forecast.generatedAt
+          'forecast_generated_at': (simulationForecastGeneratedAt ?? analysis.forecast.generatedAt)
               .toUtc()
               .toIso8601String(),
           'forecast_source_data_as_of': analysis.forecast.sourceDataAsOf
@@ -794,22 +801,29 @@ class ForecastApiClient implements ForecastingApiService, HistoricalForecastServ
 
   @override
   Future<ForecastPerformanceReport> loadForecastPerformance({
-    required String productId,
+    String? productId,
     required String locationId,
     required String sessionToken,
+    int page = 1,
+    String model = 'lightgbm',
   }) async {
     final uri = _baseUri
         .resolve('/v1/forecasting/forecast-performance')
         .replace(
           queryParameters: <String, String>{
             'location_id': locationId,
-            'product_id': productId,
+            if (productId != null) 'product_id': productId,
             if (const bool.fromEnvironment('FORECAST_VERIFIED_ACCURACY'))
               'performance_version': '2',
+            if (const bool.fromEnvironment('FORECAST_VERIFIED_ACCURACY'))
+              'page': '$page',
+            if (const bool.fromEnvironment('FORECAST_VERIFIED_ACCURACY'))
+              'model': model,
           },
         );
     final response = await _send(
       () => _client.get(uri, headers: _headers(sessionToken)),
+      requestTimeout: const Duration(seconds: 120),
     );
     if (const bool.fromEnvironment('FORECAST_VERIFIED_ACCURACY') &&
         response['schema_version'] != 'forecast-performance-v2') {

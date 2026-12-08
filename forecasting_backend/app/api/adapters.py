@@ -442,6 +442,8 @@ class SupabaseForecastAdapter:
         period_start_date = period_end_date - timedelta(days=history_days)
         period_start = datetime.combine(period_start_date, time.min, manila)
         period_end = datetime.combine(period_end_date, time.min, manila)
+        from app.simulation.business_clock import selected_business_date
+        use_verified_simulation = selected_business_date() is not None
         demand_load_started = start_timer()
         location_demand = (
             self._load_location_demand(
@@ -451,7 +453,7 @@ class SupabaseForecastAdapter:
                 period_end=period_end,
                 business_timezone="Asia/Manila",
             )
-            if include_demand_history
+            if include_demand_history and not use_verified_simulation
             else ()
         )
         if include_demand_history:
@@ -491,6 +493,30 @@ class SupabaseForecastAdapter:
             history_end=period_end_date - timedelta(days=1),
             observations=demand,
         )
+        from app.simulation.business_clock import selected_business_date, business_date as simulation_business_date, ALLOWED_PROJECT
+        origin = selected_business_date()
+        if origin is not None and include_demand_history:
+            from urllib.parse import urlparse
+            from app.simulation.verified_history import verified_history
+            if (urlparse(self._settings.supabase_url or "").hostname != ALLOWED_PROJECT
+                    or period_end_date != simulation_business_date(now)
+                    or not self._settings.supabase_secret_key):
+                raise DataUnavailableError("Verified simulation input configuration mismatch")
+            secret = self._settings.supabase_secret_key
+            headers = {"apikey": secret, "Content-Type": "application/json"}
+            if not secret.startswith("sb_secret_"):
+                headers["Authorization"] = f"Bearer {secret}"
+            try:
+                response = self._client._client.post(
+                    f"{self._client._base_url}/rest/v1/rpc/forecast_verified_runtime_input_v1",
+                    headers=headers, json={"p_mode": "interactive", "p_location_id": profile.location_id,
+                        "p_product_id": product_id, "p_business_date": period_end_date.isoformat(),
+                        "p_history_days": history_days, "p_session_token": session_token})
+                response.raise_for_status()
+                history = verified_history(response.json(), product=item,
+                    business_date=period_end_date, history_days=history_days)
+            except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
+                raise DataUnavailableError("Verified simulation history is unavailable") from error
         log_duration(
             "adapter.product_history_dataset",
             dataset_started,

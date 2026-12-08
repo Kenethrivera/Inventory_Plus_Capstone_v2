@@ -7,6 +7,7 @@ is determined by server configuration, never supplied by the client.
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
+from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 import logging
 import os
@@ -16,6 +17,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from app.forecasting.models import ForecastProduct
+from app.simulation.business_clock import business_date, selected_business_date
 from .contracts import DataUnavailableError
 from .historical_evaluation import SalesDay, WindowMetrics, _digest
 
@@ -128,11 +130,13 @@ def _parse_run(row, product, classification):
         producer = s['producer']
         metadata = s['points'][0]['metadata']
         history = s['input']
+        historical_simulation = classification == 'simulation' and selected_business_date() is not None
         if (execution['requested_model']['key'] != requested or execution['horizon_days'] != 28
             or execution['inventory_unit'] != product.unit or _date(execution['forecast_start_date']) != start
             or _date(execution['forecast_end_date']) != end or _date(s['forecast_start_date']) != start
             or _date(s['forecast_end_date']) != end or _date(history['history_end']) != start-timedelta(days=1)
-            or published.astimezone(MANILA).date() != start or producer['key'] not in MODELS
+            or (not historical_simulation and published.astimezone(MANILA).date() != start)
+            or producer['key'] not in MODELS
             or metadata['model_name'] != producer['model_name'] or metadata['model_version'] != producer['version']):
             raise ValueError('Saved forecast identity mismatch')
         points = s['points']
@@ -254,10 +258,58 @@ class ForecastPerformanceV2:
             LOG.warning('forecast_performance_v2_rpc_failed function=%s category=%s', name, type(exc).__name__)
             raise DataUnavailableError('Verified forecast accuracy data unavailable') from exc
 
-    def evaluate(self, *, profile, session_token, product_id, now):
+    def evaluate(self, *, profile, session_token, product_id, now, catalog=None, page=1, page_size=20, model_key='lightgbm'):
         if profile.role != 'admin' or now.tzinfo is None or now.utcoffset() is None:
             raise ValueError('Invalid accuracy evaluation scope')
-        today = now.astimezone(MANILA).date()
+        if model_key not in MODELS:
+            raise ValueError('Invalid requested accuracy model')
+        if product_id is not None:
+            result = self._evaluate_product(profile=profile, session_token=session_token,
+                                            product_id=product_id, now=now, model_key=model_key)
+            result.update(total_items=len(result['items']), page=1, page_size=page_size,
+                          product_count=1,
+                          completed_14=sum(i['first_14_days']['status'].startswith('completed_') for i in result['items']),
+                          completed_28=sum(i['full_28_days']['status'].startswith('completed_') for i in result['items']))
+            return result
+        if catalog is None:
+            raise DataUnavailableError('Store accuracy catalog is unavailable')
+        product_ids = catalog.list_active_products(profile=profile, session_token=session_token)
+        if len(product_ids) > 500:
+            raise DataUnavailableError('Store accuracy product scope exceeds the supported limit')
+        def load(product):
+            return self._evaluate_product(profile=profile, session_token=session_token,
+                                          product_id=product, now=now, model_key=model_key)['items']
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            items = [item for product_items in pool.map(load, product_ids) for item in product_items]
+        items.sort(key=lambda item: (item['product_name'].casefold(), item['product_id'],
+                                     item['forecast_period_start'], item['record_id']))
+        summaries = _grouped_summaries(items)
+        first = (page - 1) * page_size
+        result = self._empty_report(now)
+        result.update(scope='store_saved_daily_forecasts', items=items[first:first + page_size],
+                      summaries=summaries, total_items=len(items), page=page,
+                      page_size=page_size, product_count=len(product_ids),
+                      completed_14=sum(i['first_14_days']['status'].startswith('completed_') for i in items),
+                      completed_28=sum(i['full_28_days']['status'].startswith('completed_') for i in items))
+        return result
+
+    def _empty_report(self, now):
+        return {'schema_version':'forecast-performance-v2','read_only':True,'business_timezone':'Asia/Manila',
+                'generated_at':now.isoformat(),'scope':'bounded_saved_daily_forecasts','items':[],
+                'classification':self.classification,'summaries':[],'limitations':[
+                    'Observed completed sales, not unconstrained demand. Stock availability may be unknown.',
+                    'Retrospective forecasts are not forecasts issued on the historical date.',
+                    'Ordinary worker forecasts are evaluated at calendar-day resolution; publication can occur during the first forecast day.',
+                    'Original worker training provenance is not bound to verified order classifications. Actual-sales coverage is independently checked.',
+                    'Recent records only: up to eight completed and four ongoing ordinary forecasts and four retrospective forecasts per product; first publication per origin/requested model.',
+                    'The same actual sales may occur in overlapping forecast windows. Do not pool different models or horizons as one accuracy metric.',
+                    'Only completed windows with verified sales enter WAPE and Bias. Awaiting, incomplete, unavailable, and unknown-demand windows are excluded; zero-sales windows contribute errors but have undefined individual percentages.',
+                ]}
+
+    def _evaluate_product(self, *, profile, session_token, product_id, now, model_key):
+        if profile.role != 'admin' or now.tzinfo is None or now.utcoffset() is None:
+            raise ValueError('Invalid accuracy evaluation scope')
+        today = business_date(now)
         params = {'p_session_token':session_token, 'p_product_id':product_id, 'p_classification':self.classification}
         with httpx.Client(timeout=self.settings.request_timeout_seconds, follow_redirects=False) as client:
             raw = self._rpc(client, 'forecast_performance_runs_v2', params)
@@ -276,6 +328,8 @@ class ForecastPerformanceV2:
             cache = {}
             items = []
             for row in runs:
+                if row.get('requested_model') != model_key:
+                    continue
                 try:
                     info, predictions, unknown = _parse_run(row, product, self.classification)
                 except (ValueError, KeyError, TypeError, ArithmeticError, IndexError) as exc:
@@ -313,13 +367,6 @@ class ForecastPerformanceV2:
                     'actual_sales_classification':self.classification,'predicted_total':_wire(sum(predictions,Decimal(0))),
                     'actual_input_digest':_digest([r.payload() for r in rows]) if rows else None,
                     'first_14_days':metrics[0],'full_28_days':metrics[1], 'daily_points':daily})
-        return {'schema_version':'forecast-performance-v2','read_only':True,'business_timezone':'Asia/Manila',
-            'generated_at':now.isoformat(),'scope':'bounded_saved_daily_forecasts','items':items,
-            'classification':self.classification,'summaries':_grouped_summaries(items),'limitations':[
-                'Observed completed sales, not unconstrained demand. Stock availability may be unknown.',
-                'Retrospective forecasts are not forecasts issued on the historical date.',
-                'Ordinary worker forecasts are evaluated at calendar-day resolution; publication can occur during the first forecast day.',
-                'Original worker training provenance is not bound to verified order classifications. Actual-sales coverage is independently checked.',
-                'Recent records only: up to eight completed and four ongoing ordinary forecasts and four retrospective forecasts per product; first publication per origin/requested model.',
-                'The same actual sales may occur in overlapping forecast windows. Do not pool different models or horizons as one accuracy metric.',
-            ]}
+        result = self._empty_report(now)
+        result.update(items=items, summaries=_grouped_summaries(items))
+        return result

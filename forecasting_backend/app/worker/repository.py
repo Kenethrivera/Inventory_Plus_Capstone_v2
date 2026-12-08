@@ -87,7 +87,7 @@ class SupabaseWorkerRepository:
                 headers=self._headers,
                 content=encode_json(payload),
             )
-        except (httpx.TimeoutException, httpx.NetworkError) as error:
+        except httpx.TransportError as error:
             raise WorkerNetworkError(type(error).__name__) from error
         if response.status_code >= 400:
             code = None
@@ -193,7 +193,7 @@ class SupabaseWorkerRepository:
                 headers=self._headers,
                 params=params,
             )
-        except (httpx.TimeoutException, httpx.NetworkError) as error:
+        except httpx.TransportError as error:
             raise WorkerNetworkError(type(error).__name__) from error
         if response.status_code >= 400:
             raise WorkerRpcError(f"read_{table}", response.status_code)
@@ -294,6 +294,26 @@ class SupabaseWorkerRepository:
         business_date = date.fromisoformat(str(job["as_of_business_date"]))
         history_end = business_date - timedelta(days=1)
         period_start = business_date - timedelta(days=int(job["history_window_days"]))
+        from app.simulation.business_clock import selected_business_date, business_date as simulation_business_date, ALLOWED_PROJECT
+        origin = selected_business_date()
+        if origin is not None:
+            from urllib.parse import urlparse
+            from app.simulation.verified_history import verified_history
+            if urlparse(self._base).hostname != ALLOWED_PROJECT or business_date != simulation_business_date(as_of):
+                raise DataUnavailableError("Simulation worker scope or cutoff mismatch")
+            maintenance = job["id"] == "maintenance"
+            payload = self._rpc("forecast_verified_runtime_input_v1", {
+                "p_mode": "maintenance" if maintenance else "worker",
+                "p_location_id": product.location_id, "p_product_id": product.product_id,
+                "p_business_date": business_date.isoformat(),
+                "p_history_days": int(job["history_window_days"]),
+                "p_job_id": None if maintenance else str(job["id"]),
+                "p_lease_token": None if maintenance else str(job["lease_token"]),
+            })
+            history = verified_history(payload, product=product, business_date=business_date,
+                                       history_days=int(job["history_window_days"]))
+            return FrozenJobInputs(history=history, source_data_as_of=as_of,
+                                   source_revision_fingerprint=self._revision_fingerprint(job))
         all_demand = self._location_demand(job)
         target = tuple(
             row for row in all_demand
