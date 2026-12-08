@@ -2176,7 +2176,9 @@ class _PosCartPageState extends State<PosCartPage> {
                                 onPressed:
                                     isSubmitting ||
                                         orderAlreadyCompleted ||
-                                        (paymentMode == 'Cash' && hasError)
+                                        (paymentMode == 'Cash' &&
+                                            (hasError ||
+                                                cashCtrl.text.trim().isEmpty))
                                     ? null
                                     : submitPayment,
                                 // -----------------------------------------------------------

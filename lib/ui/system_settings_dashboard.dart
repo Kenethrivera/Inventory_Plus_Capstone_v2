@@ -86,11 +86,14 @@ extension _SettingsDashboard on _SystemSettingsPageState {
           (row?['max_approved_discount_pct'] as num?)?.toDouble() ?? 25,
         );
         _gcashAccountCtrl.text = row?['gcash_account_name']?.toString() ?? '';
-        _gcashNumberCtrl.text = row?['gcash_number']?.toString() ?? '';
+        _gcashNumberCtrl.text = philippineMobileDigits(
+          row?['gcash_number']?.toString(),
+        );
         _alternateGcashAccountCtrl.text =
             row?['gcash_alt_account_name']?.toString() ?? '';
-        _alternateGcashNumberCtrl.text =
-            row?['gcash_alt_number']?.toString() ?? '';
+        _alternateGcashNumberCtrl.text = philippineMobileDigits(
+          row?['gcash_alt_number']?.toString(),
+        );
         _captureDashboardExtrasBaseline(
           autoAssignOrders: true,
           maxHelperOrders:
@@ -131,21 +134,27 @@ extension _SettingsDashboard on _SystemSettingsPageState {
       setState(() => _dashboardError = 'Review the order and discount limits.');
       return false;
     }
+    final primaryNumber = _gcashNumberCtrl.text.trim();
     final alternateName = _alternateGcashAccountCtrl.text.trim();
     final alternateNumber = _alternateGcashNumberCtrl.text.trim();
+    if (primaryNumber.isNotEmpty &&
+        !RegExp(r'^9\d{9}$').hasMatch(primaryNumber)) {
+      setState(() => _dashboardError =
+          'Enter the GCash number as 10 digits starting with 9 after +63.');
+      return false;
+    }
     if (alternateName.isEmpty != alternateNumber.isEmpty) {
       setState(() => _dashboardError =
           'Enter both the alternate GCash account name and number.');
       return false;
     }
     if (alternateNumber.isNotEmpty &&
-        !RegExp(r'^09\d{9}$').hasMatch(alternateNumber)) {
+        !RegExp(r'^9\d{9}$').hasMatch(alternateNumber)) {
       setState(() => _dashboardError =
-          'Enter an 11-digit alternate GCash number starting with 09.');
+          'Enter the alternate GCash number as 10 digits starting with 9 after +63.');
       return false;
     }
-    if (alternateNumber.isNotEmpty &&
-        alternateNumber == _gcashNumberCtrl.text.trim()) {
+    if (alternateNumber.isNotEmpty && alternateNumber == primaryNumber) {
       setState(() => _dashboardError =
           'Use a different GCash number for the alternate account.');
       return false;
@@ -161,9 +170,11 @@ extension _SettingsDashboard on _SystemSettingsPageState {
         maxApprovedDiscount: maxApprovedDiscount,
         defaultCashierLimit: defaultLimit,
         gcashAccountName: _gcashAccountCtrl.text,
-        gcashNumber: _gcashNumberCtrl.text,
+        // Stored as 09XXXXXXXXX, which the database function validates.
+        gcashNumber: primaryNumber.isEmpty ? '' : '0$primaryNumber',
         alternateGcashAccountName: _alternateGcashAccountCtrl.text,
-        alternateGcashNumber: _alternateGcashNumberCtrl.text,
+        alternateGcashNumber:
+            alternateNumber.isEmpty ? '' : '0$alternateNumber',
       );
       if (!mounted) return false;
       setState(() {
@@ -1472,7 +1483,8 @@ extension _SettingsDashboard on _SystemSettingsPageState {
             controller: _gcashNumberCtrl,
             onChanged: (_) => setState(() {}),
             keyboardType: TextInputType.phone,
-            decoration: _gcashInputDecoration(),
+            inputFormatters: _gcashNumberFormatters,
+            decoration: _gcashNumberDecoration(),
           ),
           const SizedBox(height: 6),
           const Text(
@@ -1549,7 +1561,8 @@ extension _SettingsDashboard on _SystemSettingsPageState {
             controller: _alternateGcashNumberCtrl,
             onChanged: (_) => setState(() {}),
             keyboardType: TextInputType.phone,
-            decoration: _gcashInputDecoration(),
+            inputFormatters: _gcashNumberFormatters,
+            decoration: _gcashNumberDecoration(),
           ),
           const SizedBox(height: 7),
           const Text(
@@ -1574,6 +1587,20 @@ extension _SettingsDashboard on _SystemSettingsPageState {
         ],
       );
     },
+  );
+
+  List<TextInputFormatter> get _gcashNumberFormatters => [
+    FilteringTextInputFormatter.digitsOnly,
+    LengthLimitingTextInputFormatter(10),
+  ];
+
+  InputDecoration _gcashNumberDecoration() => _gcashInputDecoration().copyWith(
+    hintText: '9XXXXXXXXX',
+    prefixIcon: const Center(
+      widthFactor: 1,
+      child: Text('+63', style: TextStyle(color: _ink, fontSize: 14)),
+    ),
+    prefixIconConstraints: const BoxConstraints(minWidth: 48, minHeight: 0),
   );
 
   InputDecoration _gcashInputDecoration() => InputDecoration(
